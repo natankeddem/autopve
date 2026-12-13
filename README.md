@@ -31,7 +31,7 @@ GUI configurable web server for Proxmox automated installation. More information
 
 1. Download `pve-install.yml` and `inv.yml`.
 
-2. Ensure you have a compatible Debian template available and updated `inv.yml` accordingly.
+2. Ensure you have a compatible Debian template available (Debian 13 or newer) and updated `inv.yml` accordingly.
 
 3. Customize the `inv.yml` file to match your specific setup requirements.
 
