@@ -69,9 +69,13 @@ def coerce_bool(value: Any) -> Any:
 
 
 def has_value(value: Any) -> bool:
-    """Return True when an answer field holds a meaningful non-empty value."""
+    """Return True when an answer field holds a meaningful non-empty value (keeps False and 0)."""
     if value is None:
         return False
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, (int, float)):
+        return True
     if isinstance(value, str):
         return bool(value.strip())
     if isinstance(value, dict):
@@ -79,6 +83,47 @@ def has_value(value: Any) -> bool:
     if isinstance(value, list):
         return any(has_value(item) for item in value)
     return bool(value)
+
+
+def _coerce_str_scalar(value: Any) -> Any:
+    """Convert bool/int/float filter or mapping values to TOML string representations."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    return value
+
+
+def _stringify_str_map(mapping: Any) -> None:
+    if not isinstance(mapping, dict):
+        return
+    for key, value in list(mapping.items()):
+        mapping[key] = _coerce_str_scalar(value)
+
+
+def _stringify_filter_entries(section: Any, *, include_nested_subsections: bool = False) -> None:
+    if not isinstance(section, dict):
+        return
+    _stringify_str_map(section.get("filter"))
+    for key, value in list(section.items()):
+        if not isinstance(key, str):
+            continue
+        if key.startswith("filter."):
+            section[key] = _coerce_str_scalar(value)
+        elif include_nested_subsections:
+            if key in ("vlan.filter", "bond.filter", "interface-name-pinning.mapping"):
+                _stringify_str_map(value)
+            elif key.startswith(("vlan.filter.", "bond.filter.", "interface-name-pinning.mapping.")):
+                section[key] = _coerce_str_scalar(value)
+    if include_nested_subsections:
+        for sub_name in ("vlan", "bond"):
+            _stringify_filter_entries(section.get(sub_name))
+        nested_pinning = section.get("interface-name-pinning")
+        if isinstance(nested_pinning, dict):
+            _stringify_str_map(nested_pinning.get("mapping"))
+            for key, value in list(nested_pinning.items()):
+                if isinstance(key, str) and key.startswith("mapping."):
+                    nested_pinning[key] = _coerce_str_scalar(value)
 
 
 def resolve_fqdn_conflict(global_data: Dict[str, Any]) -> None:
@@ -136,6 +181,32 @@ def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
         for key in _BOOL_KEYS["network.interface-name-pinning"]:
             if key in pinning:
                 pinning[key] = coerce_bool(pinning[key])
+        _stringify_str_map(pinning.get("mapping"))
+        for key, value in list(pinning.items()):
+            if isinstance(key, str) and key.startswith("mapping."):
+                pinning[key] = _coerce_str_scalar(value)
+
+    for top_map_key in (
+        "network.filter",
+        "network.vlan.filter",
+        "network.bond.filter",
+        "network.interface-name-pinning.mapping",
+        "disk-setup.filter",
+    ):
+        _stringify_str_map(data.get(top_map_key))
+    for top_sub_key in ("network.vlan", "network.bond"):
+        _stringify_filter_entries(data.get(top_sub_key))
+    for key, value in list(data.items()):
+        if isinstance(key, str) and key.startswith(
+            (
+                "network.filter.",
+                "network.vlan.filter.",
+                "network.bond.filter.",
+                "network.interface-name-pinning.mapping.",
+                "disk-setup.filter.",
+            )
+        ):
+            data[key] = _coerce_str_scalar(value)
 
     network = data.get("network")
     if isinstance(network, dict):
@@ -144,6 +215,7 @@ def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
         nested_pinning = network.get("interface-name-pinning")
         if isinstance(nested_pinning, dict) and "enabled" in nested_pinning:
             nested_pinning["enabled"] = coerce_bool(nested_pinning["enabled"])
+        _stringify_filter_entries(network, include_nested_subsections=True)
 
     network_source = network.get("source") if isinstance(network, dict) else None
     if network_source is None:
@@ -198,6 +270,8 @@ def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
                 elif (key == "lvm" or key.startswith("lvm.")) and filesystem not in ("ext4", "xfs"):
                     del disk[key]
 
+        _stringify_filter_entries(disk)
+
     return data
 
 
@@ -206,21 +280,7 @@ _LITERAL_KEY_PATHS = {
 }
 
 
-def _is_nonempty_value(value: Any) -> bool:
-    """Return True when a value is meaningful for TOML (keeps False and 0)."""
-    if value is None:
-        return False
-    if isinstance(value, bool):
-        return True
-    if isinstance(value, (int, float)):
-        return True
-    if isinstance(value, str):
-        return bool(value.strip())
-    if isinstance(value, dict):
-        return any(_is_nonempty_value(item) for item in value.values())
-    if isinstance(value, list):
-        return any(_is_nonempty_value(item) for item in value)
-    return bool(value)
+_is_nonempty_value = has_value
 
 
 def merge_nested(target: Dict[str, Any], incoming: Dict[str, Any], *, override_tables: bool = False) -> None:

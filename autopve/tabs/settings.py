@@ -156,13 +156,22 @@ class Setting(Tab):
             if len(answer_data[self.type]) == 0:
                 del answer_data[self.type]
 
+    def _is_string_only_key(self, key: str) -> bool:
+        if self.type == "network.interface-name-pinning.mapping":
+            return True
+        if self.type in ("disk-setup", "network") and isinstance(key, str):
+            return key.startswith("filter.") or ".filter." in key
+        return False
+
     def set_key(self, key: str, value: Optional[str]):
         if value is None:
             value = ""
         stripped = value.strip()
         v: Any = ""
         if len(value) > 0:
-            if key in self.keys and "type" in self.keys[key]:
+            if self._is_string_only_key(key):
+                v = value
+            elif key in self.keys and "type" in self.keys[key]:
                 key_type = self.keys[key]["type"]
                 if key_type == "list" and len(stripped) >= 2 and stripped[0] == "[" and stripped[-1] == "]":
                     inner = stripped[1:-1].strip()

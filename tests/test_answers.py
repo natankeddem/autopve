@@ -713,3 +713,76 @@ async def test_default_fallback_normalizes_dotted_keys_and_blank_overrides(isola
     assert parsed_blank["network"]["source"] == "from-dhcp"
     assert parsed_blank["disk-setup"]["filesystem"] == "zfs"
     assert parsed_blank["disk-setup"]["zfs"] == {"raid": "raid1"}
+
+
+async def test_numeric_and_bool_filter_and_mapping_values_preserved_as_strings(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    # has_value treats 0 and False as present while rejecting empty/null values
+    assert storage.has_value(0) is True
+    assert storage.has_value(False) is True
+    assert storage.has_value(0.0) is True
+    assert storage.has_value({"ID_ATA_ROTATION_RATE_RPM": 0}) is True
+    assert storage.has_value(None) is False
+    assert storage.has_value("") is False
+    assert storage.has_value("   ") is False
+    assert storage.has_value([]) is False
+    assert storage.has_value({}) is False
+
+    # Legacy child with numeric/bool filter values overrides Default's disk-list
+    # and emits quoted TOML strings for Proxmox BTreeMap<String, String> tables
+    storage.answers["SsdNode"] = {
+        "must_contain": ["ssd-node"],
+        "network": {
+            "source": "from-answer",
+            "cidr": "10.0.0.20/24",
+            "dns": "1.1.1.1",
+            "gateway": "10.0.0.1",
+            "filter.ID_VENDOR_ID": 8086,
+            "vlan.vid": 10,
+            "vlan.filter.ID_MODEL_ID": 1533,
+            "bond.mode": "active-backup",
+            "bond.filter.RO": False,
+        },
+        "network.interface-name-pinning": {"enabled": True},
+        "network.interface-name-pinning.mapping": {"aa:bb:cc:dd:ee:ff": 0},
+        "disk-setup": {
+            "filter.ID_ATA_ROTATION_RATE_RPM": 0,
+            "filter.ID_VENDOR_ID": 8086,
+            "filter.CUSTOM_FLAG": True,
+        },
+    }
+
+    resp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "ssd-node"}}}))
+    body = resp.body.decode()
+    parsed = tomllib.loads(body)
+
+    assert "disk-list" not in parsed["disk-setup"]
+    assert parsed["disk-setup"]["filter"] == {
+        "ID_ATA_ROTATION_RATE_RPM": "0",
+        "ID_VENDOR_ID": "8086",
+        "CUSTOM_FLAG": "true",
+    }
+    assert parsed["network"]["filter"] == {"ID_VENDOR_ID": "8086"}
+    assert parsed["network"]["vlan"] == {"vid": 10, "filter": {"ID_MODEL_ID": "1533"}}
+    assert parsed["network"]["bond"] == {"mode": "active-backup", "filter": {"RO": "false"}}
+    assert parsed["network"]["interface-name-pinning"] == {
+        "enabled": True,
+        "mapping": {"aa:bb:cc:dd:ee:ff": "0"},
+    }
+    assert 'ID_ATA_ROTATION_RATE_RPM = "0"' in body
+    # Stored answer remains untouched (non-destructive)
+    assert storage.answers["SsdNode"]["disk-setup"]["filter.ID_ATA_ROTATION_RATE_RPM"] == 0
+
+    # Standalone answer with empty disk-list and filter = 0 keeps filter and drops disk-list
+    standalone = {
+        "disk-setup": {
+            "filesystem": "zfs",
+            "disk-list": [],
+            "filter.ID_ATA_ROTATION_RATE_RPM": 0,
+        }
+    }
+    storage.normalize_answer(standalone)
+    assert "disk-list" not in standalone["disk-setup"]
+    assert standalone["disk-setup"]["filter.ID_ATA_ROTATION_RATE_RPM"] == "0"

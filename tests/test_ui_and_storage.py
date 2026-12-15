@@ -572,3 +572,48 @@ async def test_answer_dialog_blocks_copy_and_rename_collisions(isolated_env, nic
         await t_rename_both
         assert "" not in storage.answers
         assert "my ans" in storage.answers
+
+
+def test_filter_and_mapping_keys_stay_strings_in_settings_ui(isolated_env, nicegui_client):
+    storage = isolated_env["storage"]
+    storage.answers["FilterStrs"] = {}
+
+    with nicegui_client:
+        d = Disk(answer="FilterStrs")
+        d.set_key("filter.ID_ATA_ROTATION_RATE_RPM", "0")
+        d.set_key("filter.ID_VENDOR_ID", "8086")
+        d.set_key("filter.FLAG", "true")
+        d.set_key("filter.GLOB", "[01]")
+        d.set_key("zfs.ashift", "12")
+
+        n = Network(answer="FilterStrs")
+        n.set_key("filter.ID_VENDOR_ID", "8086")
+        n.set_key("vlan.filter.ID_MODEL_ID", "1533")
+        n.set_key("bond.filter.RO", "false")
+        n.set_key("vlan.vid", "10")
+        n.set_key("bond.members", "[nic0,nic1]")
+
+        nip = NetworkInterfacePinning(answer="FilterStrs")
+        nip.set_key("aa:bb:cc:dd:ee:ff", "0")
+        nip.set_key("11:22:33:44:55:66", "true")
+        nip.set_key("22:33:44:55:66:77", "[nic0]")
+
+    assert storage.answers["FilterStrs"]["disk-setup"] == {
+        "filter.ID_ATA_ROTATION_RATE_RPM": "0",
+        "filter.ID_VENDOR_ID": "8086",
+        "filter.FLAG": "true",
+        "filter.GLOB": "[01]",
+        "zfs.ashift": 12,
+    }
+    assert storage.answers["FilterStrs"]["network"] == {
+        "filter.ID_VENDOR_ID": "8086",
+        "vlan.filter.ID_MODEL_ID": "1533",
+        "bond.filter.RO": "false",
+        "vlan.vid": 10,
+        "bond.members": ["nic0", "nic1"],
+    }
+    assert storage.answers["FilterStrs"]["network.interface-name-pinning.mapping"] == {
+        "aa:bb:cc:dd:ee:ff": "0",
+        "11:22:33:44:55:66": "true",
+        "22:33:44:55:66:77": "[nic0]",
+    }
