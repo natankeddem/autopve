@@ -194,22 +194,26 @@ class Drawer(object):
         with ui.dialog() as answer_dialog, el.Card():
             with el.DBody(height="fit", width="[320px]"):
                 with el.WColumn():
-                    all_answers = list(storage.answers.keys())
-                    for answer in list(storage.answers.keys()):
-                        all_answers.append(answer.replace(" ", ""))
-                    if name != "":
+                    existing_answers = list(storage.answers.keys())
+                    all_answers = list(existing_answers)
+                    for existing in existing_answers:
+                        spaceless_existing = existing.replace(" ", "")
+                        if spaceless_existing not in all_answers:
+                            all_answers.append(spaceless_existing)
+                    if name != "" and cp is False:
                         if name in all_answers:
                             all_answers.remove(name)
-                        if name.replace(" ", "") in all_answers:
-                            all_answers.remove(name.replace(" ", ""))
+                        spaceless_name = name.replace(" ", "")
+                        if spaceless_name in all_answers:
+                            all_answers.remove(spaceless_name)
 
                     def answer_check(value: str) -> Optional[bool]:
+                        stripped = value.strip()
                         spaceless = value.replace(" ", "")
                         if len(spaceless) == 0:
                             return False
-                        for invalid_value in all_answers:
-                            if invalid_value == spaceless:
-                                return False
+                        if stripped in all_answers or spaceless in all_answers:
+                            return False
                         return None
 
                     def enter_submit(e: KeyEventArguments) -> None:
@@ -227,6 +231,9 @@ class Drawer(object):
         result = await answer_dialog
         answer = answer_input.value.strip()
         if result == "save" and name != answer:
+            if answer in storage.answers:
+                el.Notification(f"Answer '{answer}' already exists!", type="negative", timeout=5)
+                return
             if name in storage.answers:
                 storage.answers[answer] = storage.answer(name, copy=True)
                 if cp is False:

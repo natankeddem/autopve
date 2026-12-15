@@ -415,3 +415,56 @@ def test_settings_hydration_handles_none_sections_none_values_and_empty_lists(is
         Disk(answer="NullSection")
         g_null.set_key("fqdn", "recovered.local")
         assert storage.answers["NullSection"]["global"] == {"fqdn": "recovered.local"}
+
+
+async def test_answer_dialog_blocks_copy_and_rename_collisions(isolated_env, nicegui_client):
+    from autopve import elements as el
+
+    storage = isolated_env["storage"]
+    storage.answers["my ans"] = {"global": {"fqdn": "original.local"}}
+    storage.answers["other"] = {"global": {"fqdn": "other.local"}}
+
+    with nicegui_client:
+        drawer = Drawer(None, lambda: None)
+        drawer.build()
+
+        async def open_dialog(name: str, cp: bool):
+            with nicegui_client:
+                await drawer._display_answer_dialog(name=name, cp=cp)
+
+        # Copying "Default" or "my ans" must reject identical, padded, and spaceless names
+        t_copy_default = asyncio.create_task(open_dialog("Default", cp=True))
+        await asyncio.sleep(0.05)
+        ans_input = [e for e in nicegui_client.elements.values() if isinstance(e, el.VInput)][-1]
+        dialog = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)][-1]
+        for candidate in ("Default", " Default "):
+            ans_input.value = candidate
+            assert all(v(ans_input.value) for v in ans_input.validation.values()) is False
+        dialog.close()
+        await t_copy_default
+
+        t_copy = asyncio.create_task(open_dialog("my ans", cp=True))
+        await asyncio.sleep(0.05)
+        ans_input = [e for e in nicegui_client.elements.values() if isinstance(e, el.VInput)][-1]
+        dialog = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)][-1]
+        for candidate in ("my ans", " my ans ", "myans"):
+            ans_input.value = candidate
+            assert all(v(ans_input.value) for v in ans_input.validation.values()) is False
+        ans_input.value = "my ans copy"
+        assert all(v(ans_input.value) for v in ans_input.validation.values()) is True
+        dialog.close()
+        await t_copy
+
+        # Renaming "other" to " my ans " or "myans" must fail validation, and save refuses overwrite
+        t_rename = asyncio.create_task(open_dialog("other", cp=False))
+        await asyncio.sleep(0.05)
+        ans_input = [e for e in nicegui_client.elements.values() if isinstance(e, el.VInput)][-1]
+        dialog = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)][-1]
+        for candidate in ("my ans", " my ans ", "myans", " myans "):
+            ans_input.value = candidate
+            assert all(v(ans_input.value) for v in ans_input.validation.values()) is False
+        ans_input.value = " my ans "
+        dialog.submit("save")
+        await t_rename
+        assert storage.answers["my ans"]["global"]["fqdn"] == "original.local"
+        assert "other" in storage.answers

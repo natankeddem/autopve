@@ -313,6 +313,13 @@ async def test_playbook_requirements_apply_quotes_spaces_and_validates_yaml(isol
 
     executed_cmds = []
     timer_callbacks = []
+    cli_instances = []
+
+    orig_cli_init = cli_mod.Cli.__init__
+
+    def tracked_cli_init(self, *args, **kwargs):
+        orig_cli_init(self, *args, **kwargs)
+        cli_instances.append(self)
 
     async def fake_execute(self, command, max_output_lines=0, wait=True, env=None):
         executed_cmds.append(command)
@@ -322,7 +329,12 @@ async def test_playbook_requirements_apply_quotes_spaces_and_validates_yaml(isol
         timer_callbacks.append(callback)
         return SimpleNamespace()
 
+    # Pre-create a broken symlink at roles/ to verify Apply cleans it without crashing
+    tmp_path = isolated_env["tmp_path"]
+    os.symlink(tmp_path / "missing-target", tmp_path / "data" / "playbooks" / pb_name / "roles")
+
     monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+    monkeypatch.setattr(cli_mod.Cli, "__init__", tracked_cli_init)
     monkeypatch.setattr(cli_mod.Cli, "execute", fake_execute)
     monkeypatch.setattr(ui, "timer", fake_timer)
 
@@ -338,11 +350,15 @@ async def test_playbook_requirements_apply_quotes_spaces_and_validates_yaml(isol
                 break
             await asyncio.sleep(0.02)
         assert len(timer_callbacks) == 1
+        assert (tmp_path / "data" / "playbooks" / pb_name / "roles").is_dir()
+        assert len(cli_instances[-1]._stdout_terminals) == 1
         await timer_callbacks[0]()
 
         dialogs = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)]
         dialogs[-1].submit("exit")
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0.05)
+        assert len(cli_instances[-1]._stdout_terminals) == 0
+        assert len(cli_instances[-1]._stderr_terminals) == 0
 
     assert len(executed_cmds) == 2
     assert shlex.split(executed_cmds[0], posix=True) == [

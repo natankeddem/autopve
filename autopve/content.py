@@ -196,9 +196,11 @@ class Content:
                         else:
                             for dir in ["roles", "collections"]:
                                 path = f"{root_path}/{dir}"
-                                if os.path.exists(path):
+                                if os.path.islink(path) or os.path.isfile(path):
+                                    os.unlink(path)
+                                elif os.path.isdir(path):
                                     shutil.rmtree(path, ignore_errors=True)
-                                os.makedirs(path)
+                                os.makedirs(path, exist_ok=True)
 
                             with ui.dialog() as dialog, el.Card():
                                 with el.DBody(height="[90vh]", width="[90vw]"):
@@ -212,8 +214,11 @@ class Content:
                                             ui.spinner(type="dots", size="32px").bind_visibility_from(c, "is_busy", value=True)
                                             el.DButton("Exit", on_click=lambda: dialog.submit("exit")).bind_visibility_from(c, "is_busy", value=False)
                                     ui.timer(0.1, run_installers, once=True)
-                            await dialog
-                            c.clear_buffers()
+                            try:
+                                await dialog
+                            finally:
+                                c.release_terminal(terminal)
+                                c.clear_buffers()
 
                     el.LgButton("Apply", on_click=apply_requirements)
             with self._ansible_cfg_content:
