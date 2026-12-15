@@ -23,8 +23,11 @@ def is_docker():
     if os.path.exists("/.dockerenv"):
         return True
     if os.path.isfile(path):
-        with open(path) as f:
-            return any("docker" in line for line in f)
+        try:
+            with open(path) as f:
+                return any("docker" in line for line in f)
+        except OSError:
+            return False
     return False
 
 

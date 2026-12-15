@@ -212,12 +212,25 @@ async def test_post_playbook_full_proxmox_webhook_json_and_spaces(isolated_env, 
     }
 
 
-def test_mylogging_is_docker_no_resource_warning(isolated_env):
+def test_mylogging_is_docker_no_resource_warning(isolated_env, monkeypatch):
+    import builtins
     import mylogging
 
     with warnings.catch_warnings():
         warnings.simplefilter("error", ResourceWarning)
         assert isinstance(mylogging.is_docker(), bool)
+
+    monkeypatch.setattr(mylogging.os.path, "exists", lambda p: False)
+    monkeypatch.setattr(mylogging.os.path, "isfile", lambda p: True)
+    orig_open = builtins.open
+
+    def deny_cgroup(file, *args, **kwargs):
+        if file == "/proc/self/cgroup":
+            raise PermissionError("restricted procfs")
+        return orig_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", deny_cgroup)
+    assert mylogging.is_docker() is False
 
 
 def test_pve_install_playbook_syntax():
