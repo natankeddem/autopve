@@ -57,6 +57,7 @@ class Ssh(cli.Cli):
         self.set_config()
 
     def read_config(self) -> None:
+        self._config = {}
         try:
             with open(self._config_path, "r", encoding="utf-8") as f:
                 lines = f.readlines()
@@ -82,6 +83,7 @@ class Ssh(cli.Cli):
                 f.write("\n")
 
     def set_config(self) -> None:
+        self.read_config()
         self._config[self.host] = {
             "IdentityFile": self.key_path,
             "StrictHostKeychecking": "no",
@@ -97,7 +99,8 @@ class Ssh(cli.Cli):
         self.write_config()
 
     def remove(self) -> None:
-        del self._config[self.host]
+        self.read_config()
+        self._config.pop(self.host, None)
         self.write_config()
 
     async def execute(self, command: str, max_output_lines: int = 0) -> cli.Result:

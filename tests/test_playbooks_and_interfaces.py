@@ -33,8 +33,14 @@ def test_ssh_constructor_separator_and_config(tmp_path):
     s2 = Ssh(host="node2", hostname="10.0.0.11", username="root", path=str(tmp_path), separator=b"\r\n")
     assert s2.separator == b"\r\n"
     assert set(get_hosts(str(tmp_path))) == {"node1", "node2"}
-    s2.remove()
-    assert get_hosts(str(tmp_path)) == ["node1"]
+    # Removing the older instance must preserve hosts added later and be idempotent
+    s1.remove()
+    assert get_hosts(str(tmp_path)) == ["node2"]
+    s1.remove()
+    assert get_hosts(str(tmp_path)) == ["node2"]
+    # Updating the remaining instance must not resurrect removed hosts
+    s2.set_config()
+    assert get_hosts(str(tmp_path)) == ["node2"]
 
 
 async def test_post_playbook_returns_404_when_missing(isolated_env):
