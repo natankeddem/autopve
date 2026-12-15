@@ -224,7 +224,7 @@ class Drawer(object):
                 answer_input.value = name
 
         result = await answer_dialog
-        answer = answer_input.value.strip()
+        answer = (answer_input.value or "").strip()
         if result == "save" and answer and name != answer:
             if answer in storage.answers:
                 el.Notification(f"Answer '{answer}' already exists!", type="negative", timeout=5)
@@ -278,7 +278,7 @@ class Drawer(object):
                 playbook_input.value = name
 
         result = await playbook_dialog
-        playbook = playbook_input.value.strip()
+        playbook = (playbook_input.value or "").strip()
         if result == "save" and playbook and name != playbook:
             if name in storage.playbooks():
                 if not storage.cp_playbook(name, playbook):

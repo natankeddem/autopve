@@ -641,3 +641,35 @@ def test_settings_and_filter_remove_are_idempotent(isolated_env, nicegui_client)
         click_listener.handler(SimpleNamespace(sender=rm_btn, client=nicegui_client))
         click_listener.handler(SimpleNamespace(sender=rm_btn, client=nicegui_client))
         assert storage.answers["DoubleRemove"]["must_contain"] == []
+
+
+async def test_drawer_dialogs_handle_none_input_value_safely(isolated_env, nicegui_client):
+    from autopve import elements as el
+
+    with nicegui_client:
+        drawer = Drawer(None, lambda: None)
+        drawer.build()
+
+        async def open_answer():
+            with nicegui_client:
+                await drawer._display_answer_dialog()
+
+        t_ans = asyncio.create_task(open_answer())
+        await asyncio.sleep(0.05)
+        ans_input = [e for e in nicegui_client.elements.values() if isinstance(e, el.VInput)][-1]
+        dialog = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)][-1]
+        ans_input.value = None
+        dialog.submit("save")
+        await t_ans
+
+        async def open_playbook():
+            with nicegui_client:
+                await drawer._display_playbook_dialog()
+
+        t_pb = asyncio.create_task(open_playbook())
+        await asyncio.sleep(0.05)
+        pb_input = [e for e in nicegui_client.elements.values() if isinstance(e, el.VInput)][-1]
+        dialog = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)][-1]
+        pb_input.value = None
+        dialog.submit("save")
+        await t_pb
