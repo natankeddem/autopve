@@ -91,20 +91,25 @@ class Cli:
                 break
 
     async def _controller(self, process: Process, max_output_lines) -> None:
-        while process.returncode is None:
-            if max_output_lines > 0 and len(self.stderr) + len(self.stdout) > max_output_lines:
-                self._truncated = True
-                process.terminate()
-            if self._terminate.is_set():
-                process.terminate()
-            if self._kill.is_set():
-                process.kill()
-            try:
-                with contextlib.suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(process.wait(), 0.1)
-            except Exception as e:
-                logger.exception(e)
-        self._busy = False
+        try:
+            while process.returncode is None:
+                if max_output_lines > 0 and len(self.stderr) + len(self.stdout) > max_output_lines:
+                    self._truncated = True
+                    with contextlib.suppress(ProcessLookupError):
+                        process.terminate()
+                if self._terminate.is_set():
+                    with contextlib.suppress(ProcessLookupError):
+                        process.terminate()
+                if self._kill.is_set():
+                    with contextlib.suppress(ProcessLookupError):
+                        process.kill()
+                try:
+                    with contextlib.suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(process.wait(), 0.1)
+                except Exception as e:
+                    logger.exception(e)
+        finally:
+            self._busy = False
 
     def terminate(self) -> None:
         self._terminate.set()

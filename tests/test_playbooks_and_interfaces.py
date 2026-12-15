@@ -428,3 +428,26 @@ def test_systemd_service_and_main_include_venv_bin_on_path(isolated_env):
     service_text = (REPO_ROOT / "resources" / "autopve.service").read_text(encoding="utf-8")
     assert "/root/autopve/venv/bin" in service_text
     assert os.path.dirname(sys.executable) in os.environ.get("PATH", "").split(os.pathsep)
+
+
+async def test_cli_controller_ignores_process_lookup_error_and_clears_busy():
+    class AlreadyExitedProcess:
+        def __init__(self):
+            self.returncode = None
+
+        def terminate(self):
+            raise ProcessLookupError("already exited")
+
+        def kill(self):
+            raise ProcessLookupError("already exited")
+
+        async def wait(self):
+            self.returncode = 0
+            return 0
+
+    c = Cli()
+    c._busy = True
+    c.terminate()
+    c.kill()
+    await c._controller(AlreadyExitedProcess(), max_output_lines=0)
+    assert c.is_busy is False
