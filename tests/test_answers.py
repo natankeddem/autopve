@@ -353,3 +353,86 @@ async def test_legacy_normalization_bool_coercion_and_internal_keys_stripped(iso
     once = storage.normalize_answer(flat_copy)
     assert once == {"network.source": "from-dhcp", "network.bond.mode": "active-backup"}
     assert storage.normalize_answer(dict(once)) == once
+
+
+async def test_nested_answer_deep_merge_pruning_mapping_and_generic_inheritance(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    # 1. Deep-merge overlapping dotted top-level and nested sections in either key order
+    merged_a = storage.nested_answer(
+        {
+            "network.bond": {"members": ["nic0", "nic1"]},
+            "network": {"source": "from-dhcp", "bond.mode": "active-backup", "vlan": {}},
+            "empty-top": {"nested-empty": {}},
+        }
+    )
+    assert merged_a == {
+        "network": {
+            "source": "from-dhcp",
+            "bond": {"members": ["nic0", "nic1"], "mode": "active-backup"},
+        }
+    }
+
+    merged_b = storage.nested_answer(
+        {
+            "network": {"source": "from-dhcp", "bond.mode": "active-backup"},
+            "network.bond": {"members": ["nic0", "nic1"]},
+        }
+    )
+    assert merged_b == merged_a
+
+    # 2. Literal leaf keys inside network.interface-name-pinning.mapping are not split on '.'
+    mapping_result = storage.nested_answer(
+        {
+            "network.interface-name-pinning": {"enabled": True},
+            "network.interface-name-pinning.mapping": {
+                "aa:bb:cc:dd:ee:ff": "nic0",
+                "eth0.10": "nic1",
+            },
+        }
+    )
+    assert mapping_result["network"]["interface-name-pinning"] == {
+        "enabled": True,
+        "mapping": {"aa:bb:cc:dd:ee:ff": "nic0", "eth0.10": "nic1"},
+    }
+
+    # 3. Generic section inheritance + flat dotted keys emit valid TOML via /answer
+    storage.answers["Default"]["network"] = {
+        "source": "from-answer",
+        "cidr": "10.0.0.10/24",
+        "dns": "1.1.1.1",
+        "gateway": "10.0.0.1",
+    }
+    storage.answers["Default"]["network.bond"] = {
+        "mode": "802.3ad",
+        "members": ["nic0", "nic1"],
+    }
+    storage.answers["Default"]["network.interface-name-pinning"] = {"enabled": True}
+    storage.answers["Default"]["network.interface-name-pinning.mapping"] = {"aa:bb:cc:dd:ee:ff": "nic0"}
+
+    storage.answers["BondVlanChild"] = {
+        "must_contain": ["bond-vlan-node"],
+        "network.bond": {"xmit-hash-policy": "layer3+4"},
+        "network.vlan.vid": 42,
+        "network.extra-empty": {"nested": {}},
+    }
+
+    resp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "bond-vlan-node"}}}))
+    parsed = tomllib.loads(resp.body.decode())
+    assert parsed["network"] == {
+        "source": "from-answer",
+        "cidr": "10.0.0.10/24",
+        "dns": "1.1.1.1",
+        "gateway": "10.0.0.1",
+        "bond": {
+            "mode": "802.3ad",
+            "members": ["nic0", "nic1"],
+            "xmit-hash-policy": "layer3+4",
+        },
+        "vlan": {"vid": 42},
+        "interface-name-pinning": {
+            "enabled": True,
+            "mapping": {"aa:bb:cc:dd:ee:ff": "nic0"},
+        },
+    }

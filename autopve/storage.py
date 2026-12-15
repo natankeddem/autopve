@@ -166,6 +166,83 @@ def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
     return data
 
 
+_LITERAL_KEY_PATHS = {
+    ("network", "interface-name-pinning", "mapping"),
+}
+
+
+def _merge_nested(target: Dict[str, Any], incoming: Dict[str, Any]) -> None:
+    for key, value in incoming.items():
+        existing = target.get(key)
+        if isinstance(existing, dict) and isinstance(value, dict):
+            _merge_nested(existing, value)
+        elif isinstance(existing, dict) and not isinstance(value, dict):
+            # Preserve more specific nested table over a plain scalar.
+            continue
+        else:
+            target[key] = value
+
+
+def _prune_empty_tables(data: Dict[str, Any]) -> Dict[str, Any]:
+    pruned: Dict[str, Any] = {}
+    for key, value in data.items():
+        if isinstance(value, dict):
+            cleaned = _prune_empty_tables(value)
+            if cleaned:
+                pruned[key] = cleaned
+        else:
+            pruned[key] = value
+    return pruned
+
+
+def _nested_answer(data: Dict[str, Any], path: tuple[str, ...] = ()) -> Dict[str, Any]:
+    if path in _LITERAL_KEY_PATHS:
+        return {
+            str(key): (_nested_answer(value, path + (str(key),)) if isinstance(value, dict) else value)
+            for key, value in data.items()
+        }
+
+    result: Dict[str, Any] = {}
+
+    def assign(target: Dict[str, Any], parts: list[str], value: Any) -> None:
+        for part in parts[:-1]:
+            child = target.get(part)
+            if not isinstance(child, dict):
+                child = {}
+                target[part] = child
+            target = child
+        leaf = parts[-1]
+        existing = target.get(leaf)
+        if isinstance(existing, dict) and not isinstance(value, dict):
+            # A table already exists from a more specific dotted key.
+            return
+        if isinstance(existing, dict) and isinstance(value, dict):
+            _merge_nested(existing, value)
+        else:
+            target[leaf] = value
+
+    for key, value in data.items():
+        parts = str(key).split(".")
+        nested_value = _nested_answer(value, path + tuple(parts)) if isinstance(value, dict) else value
+        assign(result, parts, nested_value)
+    return result
+
+
+def nested_answer(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Expand flat dotted answer keys (``zfs.raid``) into nested tables.
+
+    Answers are stored as flat keys so the UI can edit them individually, but
+    TOML represents them as nested tables. Expanding them before serialization
+    avoids invalid output such as a ``network.vlan.vid`` dotted key followed by
+    a ``[network]`` table. More specific dotted keys win over a plain scalar
+    with the same name, literal mapping keys are preserved unsplit, and empty
+    nested tables are pruned.
+    """
+    if not isinstance(data, dict):
+        return data
+    return _prune_empty_tables(_nested_answer(data))
+
+
 def playbooks():
     return os.listdir("data/playbooks")
 

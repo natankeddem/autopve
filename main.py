@@ -77,24 +77,7 @@ async def post_answer(request: Request) -> PlainTextResponse:
         # Autopve-internal matching keys never belong in the Proxmox answer.
         data.pop("must_contain", None)
         data.pop("must_not_contain", None)
-        for section in [
-            "global",
-            "network",
-            "first-boot",
-            "network.interface-name-pinning",
-            "network.interface-name-pinning.mapping",
-            "post-installation-webhook",
-            "disk-setup",
-        ]:
-            value = data.get(section)
-            if isinstance(value, (dict, list)) and len(value) == 0:
-                del data[section]
-        tomls = tomlkit.dumps(data)
-        toml_fixed = ""
-        for line in tomls.splitlines():
-            if len(line) > 0 and ((line[0] == '"' and line.split("=")[0].count(".") > 0) or (line[:2] == '["')):
-                line = line.replace('"', "", 2)
-            toml_fixed = toml_fixed + line + "\n"
+        toml_fixed = tomlkit.dumps(storage.nested_answer(data))
         r = history.AnswerRequest(answer=answer, response=toml_fixed, system_info=system_info)
         history.Answer.add_history(r)
         history.update_grids()
@@ -188,6 +171,27 @@ async def post_answer(request: Request) -> PlainTextResponse:
                     default_data["disk-setup"].pop("filter-match", None)
             elif "disk-setup" not in default_data and "disk-setup" in answer_data:
                 default_data["disk-setup"] = answer_data["disk-setup"]
+            # Merge any remaining sections (network.bond, network.vlan, ...)
+            # so newly supported answer keys inherit correctly without having
+            # to add another special case here.
+            handled = {
+                "must_contain",
+                "must_not_contain",
+                "global",
+                "network",
+                "network.interface-name-pinning",
+                "network.interface-name-pinning.mapping",
+                "first-boot",
+                "post-installation-webhook",
+                "disk-setup",
+            }
+            for key, value in answer_data.items():
+                if key in handled:
+                    continue
+                if isinstance(value, dict) and isinstance(default_data.get(key), dict):
+                    default_data[key].update(value)
+                else:
+                    default_data[key] = value
             return response(answer, system_info, default_data)
     return response("Default", system_info, default_data)
 
