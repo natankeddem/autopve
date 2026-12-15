@@ -68,6 +68,40 @@ def coerce_bool(value: Any) -> Any:
     return value
 
 
+def has_value(value: Any) -> bool:
+    """Return True when an answer field holds a meaningful non-empty value."""
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(has_value(item) for item in value.values())
+    if isinstance(value, list):
+        return any(has_value(item) for item in value)
+    return bool(value)
+
+
+def resolve_fqdn_conflict(global_data: Dict[str, Any]) -> None:
+    """Resolve mutually exclusive static fqdn vs dynamic fqdn.* keys in place."""
+    if not isinstance(global_data, dict):
+        return
+    fqdn_dotted = [key for key in global_data if isinstance(key, str) and key.startswith("fqdn.")]
+    has_dynamic_dotted = any(has_value(global_data.get(key)) for key in fqdn_dotted)
+    fqdn_val = global_data.get("fqdn")
+    if fqdn_dotted:
+        if has_dynamic_dotted:
+            if "fqdn" in global_data and not isinstance(fqdn_val, dict):
+                del global_data["fqdn"]
+        elif "fqdn" in global_data and (isinstance(fqdn_val, dict) or has_value(fqdn_val)):
+            for key in fqdn_dotted:
+                del global_data[key]
+    nested_has_source = isinstance(global_data.get("fqdn"), dict) and has_value(global_data["fqdn"].get("source"))
+    if has_value(global_data.get("fqdn.domain")) and not has_value(global_data.get("fqdn.source")) and not nested_has_source:
+        global_data["fqdn.source"] = "from-dhcp"
+    elif isinstance(global_data.get("fqdn"), dict) and has_value(global_data["fqdn"].get("domain")) and not has_value(global_data["fqdn"].get("source")):
+        global_data["fqdn"]["source"] = "from-dhcp"
+
+
 def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
     """Resolve conflicting or legacy answer values in place.
 
@@ -87,13 +121,8 @@ def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
                 global_data[key] = coerce_bool(global_data[key])
 
         # fqdn = "..." and fqdn.source/fqdn.domain are mutually exclusive.
-        # Prefer the dynamic variant, since fqdn.domain is only valid with it.
-        if any(key.startswith("fqdn.") for key in global_data) and "fqdn" in global_data:
-            del global_data["fqdn"]
-        if "fqdn.domain" in global_data and "fqdn.source" not in global_data:
-            global_data["fqdn.source"] = "from-dhcp"
-        elif isinstance(global_data.get("fqdn"), dict) and "domain" in global_data["fqdn"] and "source" not in global_data["fqdn"]:
-            global_data["fqdn"]["source"] = "from-dhcp"
+        # Prefer the dynamic variant when non-empty, since fqdn.domain is only valid with it.
+        resolve_fqdn_conflict(global_data)
 
         # Either root-password or root-password-hashed may be set, never both.
         if "root-password" in global_data and "root-password-hashed" in global_data:
@@ -149,8 +178,14 @@ def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
 
         filter_keys = [key for key in disk if key == "filter" or key == "filter-match" or key.startswith("filter.")]
         if "disk-list" in disk and filter_keys:
-            for key in filter_keys:
-                del disk[key]
+            if has_value(disk.get("disk-list")):
+                for key in filter_keys:
+                    del disk[key]
+            elif any(has_value(disk.get(key)) for key in filter_keys if key != "filter-match"):
+                del disk["disk-list"]
+            else:
+                for key in filter_keys:
+                    del disk[key]
 
         # Filesystem-specific options are only valid for their filesystem.
         filesystem = disk.get("filesystem")
@@ -186,6 +221,22 @@ def merge_nested(target: Dict[str, Any], incoming: Dict[str, Any], *, override_t
 _merge_nested = merge_nested
 
 
+def _clean_list(items: list[Any]) -> list[Any]:
+    cleaned: list[Any] = []
+    for item in items:
+        if item is None:
+            continue
+        if isinstance(item, dict):
+            pruned_item = _prune_empty_tables(item)
+            if pruned_item:
+                cleaned.append(pruned_item)
+        elif isinstance(item, list):
+            cleaned.append(_clean_list(item))
+        else:
+            cleaned.append(item)
+    return cleaned
+
+
 def _prune_empty_tables(data: Dict[str, Any]) -> Dict[str, Any]:
     pruned: Dict[str, Any] = {}
     for key, value in data.items():
@@ -195,6 +246,8 @@ def _prune_empty_tables(data: Dict[str, Any]) -> Dict[str, Any]:
             cleaned = _prune_empty_tables(value)
             if cleaned:
                 pruned[key] = cleaned
+        elif isinstance(value, list):
+            pruned[key] = _clean_list(value)
         else:
             pruned[key] = value
     return pruned
@@ -202,10 +255,20 @@ def _prune_empty_tables(data: Dict[str, Any]) -> Dict[str, Any]:
 
 def _nested_answer(data: Dict[str, Any], path: tuple[str, ...] = ()) -> Dict[str, Any]:
     if path in _LITERAL_KEY_PATHS:
-        return {
-            str(key): (_nested_answer(value, path + (str(key),)) if isinstance(value, dict) else value)
-            for key, value in data.items()
-        }
+        literal_result: Dict[str, Any] = {}
+        for key, value in data.items():
+            if value is None:
+                continue
+            str_key = str(key)
+            if isinstance(value, dict):
+                nested_value = _nested_answer(value, path + (str_key,))
+                if nested_value:
+                    literal_result[str_key] = nested_value
+            elif isinstance(value, list):
+                literal_result[str_key] = _clean_list(value)
+            else:
+                literal_result[str_key] = value
+        return literal_result
 
     result: Dict[str, Any] = {}
 
@@ -227,8 +290,17 @@ def _nested_answer(data: Dict[str, Any], path: tuple[str, ...] = ()) -> Dict[str
             target[leaf] = value
 
     for key, value in data.items():
+        if value is None:
+            continue
         parts = str(key).split(".")
-        nested_value = _nested_answer(value, path + tuple(parts)) if isinstance(value, dict) else value
+        if isinstance(value, dict):
+            nested_value = _nested_answer(value, path + tuple(parts))
+            if not nested_value:
+                continue
+        elif isinstance(value, list):
+            nested_value = _clean_list(value)
+        else:
+            nested_value = value
         assign(result, parts, nested_value)
     return result
 

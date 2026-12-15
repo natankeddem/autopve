@@ -110,68 +110,68 @@ async def post_answer(request: Request) -> PlainTextResponse:
                 if isinstance(entry, str) and len(entry) > 0 and entry in system_info_raw:
                     match = False
         if match is True:
-            if isinstance(default_data.get("global"), dict) and isinstance(answer_data.get("global"), dict):
-                default_global = default_data["global"]
-                child_global = dict(answer_data["global"])
-                child_fqdn_dotted = [k for k in child_global if k.startswith("fqdn.")]
-                child_has_dynamic_fqdn = any(child_global.get(k) for k in child_fqdn_dotted) or (
-                    isinstance(child_global.get("fqdn"), dict) and any(child_global["fqdn"].values())
-                )
-                default_has_dynamic_fqdn = any(k.startswith("fqdn.") for k in default_global) or isinstance(default_global.get("fqdn"), dict)
-                if child_has_dynamic_fqdn:
-                    default_global.pop("fqdn", None)
-                elif child_fqdn_dotted and default_global.get("fqdn") and not isinstance(default_global.get("fqdn"), dict):
-                    for key in child_fqdn_dotted:
-                        child_global.pop(key, None)
-                if isinstance(child_global.get("fqdn"), str) and child_global["fqdn"]:
-                    for key in list(default_global.keys()):
-                        if key.startswith("fqdn.") or (key == "fqdn" and isinstance(default_global[key], dict)):
-                            del default_global[key]
-                elif "fqdn" in child_global and not child_global["fqdn"] and default_has_dynamic_fqdn:
-                    child_global.pop("fqdn", None)
-                if child_global.get("root-password"):
-                    default_global.pop("root-password-hashed", None)
-                elif "root-password" in child_global and default_global.get("root-password-hashed"):
-                    child_global.pop("root-password")
-                if child_global.get("root-password-hashed"):
-                    default_global.pop("root-password", None)
-                elif "root-password-hashed" in child_global and default_global.get("root-password"):
-                    child_global.pop("root-password-hashed")
-                answer_data["global"] = child_global
-            if isinstance(default_data.get("disk-setup"), dict) and isinstance(answer_data.get("disk-setup"), dict):
-                default_disk = default_data["disk-setup"]
-                child_disk = dict(answer_data["disk-setup"])
-                if "disk_list" in default_disk:
-                    if "disk-list" not in default_disk:
-                        default_disk["disk-list"] = default_disk["disk_list"]
-                    del default_disk["disk_list"]
-                if "disk_list" in child_disk:
-                    if "disk-list" not in child_disk:
-                        child_disk["disk-list"] = child_disk["disk_list"]
-                    del child_disk["disk_list"]
-                child_filters = [k for k in child_disk if k == "filter" or k.startswith("filter.")]
-                if child_filters:
-                    default_disk.pop("disk-list", None)
-                if "disk-list" in child_disk:
-                    for key in list(default_disk.keys()):
-                        if key == "filter" or key == "filter-match" or key.startswith("filter."):
-                            del default_disk[key]
-                new_fs = child_disk.get("filesystem")
-                if new_fs and new_fs != default_disk.get("filesystem"):
-                    for key in list(default_disk.keys()):
-                        if (
-                            (new_fs != "zfs" and (key == "zfs" or key.startswith("zfs.")))
-                            or (new_fs != "btrfs" and (key == "btrfs" or key.startswith("btrfs.")))
-                            or (new_fs not in ("ext4", "xfs") and (key == "lvm" or key.startswith("lvm.")))
-                        ):
-                            del default_disk[key]
-                answer_data["disk-setup"] = child_disk
             answer_data.pop("must_contain", None)
             answer_data.pop("must_not_contain", None)
             default_data.pop("must_contain", None)
             default_data.pop("must_not_contain", None)
+            if isinstance(default_data.get("global"), dict):
+                storage.resolve_fqdn_conflict(default_data["global"])
+            if isinstance(answer_data.get("global"), dict):
+                storage.resolve_fqdn_conflict(answer_data["global"])
             merged = storage.nested_answer(default_data)
             child_nested = storage.nested_answer(answer_data)
+            if isinstance(merged.get("global"), dict) and isinstance(child_nested.get("global"), dict):
+                default_global = merged["global"]
+                child_global = child_nested["global"]
+                if "fqdn" in child_global:
+                    child_fqdn = child_global["fqdn"]
+                    default_fqdn = default_global.get("fqdn")
+                    if isinstance(child_fqdn, dict):
+                        if storage.has_value(child_fqdn):
+                            if not isinstance(default_fqdn, dict):
+                                default_global.pop("fqdn", None)
+                        elif storage.has_value(default_fqdn):
+                            child_global.pop("fqdn", None)
+                    elif isinstance(child_fqdn, str) and child_fqdn.strip():
+                        if isinstance(default_fqdn, dict):
+                            default_global.pop("fqdn", None)
+                    elif storage.has_value(default_fqdn):
+                        child_global.pop("fqdn", None)
+                if storage.has_value(child_global.get("root-password")):
+                    default_global.pop("root-password-hashed", None)
+                elif "root-password" in child_global and storage.has_value(default_global.get("root-password-hashed")):
+                    child_global.pop("root-password", None)
+                if storage.has_value(child_global.get("root-password-hashed")):
+                    default_global.pop("root-password", None)
+                elif "root-password-hashed" in child_global and storage.has_value(default_global.get("root-password")):
+                    child_global.pop("root-password-hashed", None)
+            if isinstance(merged.get("disk-setup"), dict) and isinstance(child_nested.get("disk-setup"), dict):
+                default_disk = merged["disk-setup"]
+                child_disk = child_nested["disk-setup"]
+                for section in (default_disk, child_disk):
+                    if "disk_list" in section:
+                        if "disk-list" not in section:
+                            section["disk-list"] = section["disk_list"]
+                        del section["disk_list"]
+                child_has_filter = storage.has_value(child_disk.get("filter"))
+                child_has_disk_list = storage.has_value(child_disk.get("disk-list"))
+                if child_has_filter:
+                    default_disk.pop("disk-list", None)
+                elif "filter" in child_disk and storage.has_value(default_disk.get("disk-list")):
+                    child_disk.pop("filter", None)
+                if child_has_disk_list:
+                    default_disk.pop("filter", None)
+                    default_disk.pop("filter-match", None)
+                elif "disk-list" in child_disk and storage.has_value(default_disk.get("filter")):
+                    child_disk.pop("disk-list", None)
+                new_fs = child_disk.get("filesystem")
+                if new_fs and new_fs != default_disk.get("filesystem"):
+                    if new_fs != "zfs":
+                        default_disk.pop("zfs", None)
+                    if new_fs != "btrfs":
+                        default_disk.pop("btrfs", None)
+                    if new_fs not in ("ext4", "xfs"):
+                        default_disk.pop("lvm", None)
             storage.merge_nested(merged, child_nested, override_tables=True)
             return response(answer, system_info, merged)
     return response("Default", system_info, default_data)

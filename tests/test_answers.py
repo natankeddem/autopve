@@ -550,3 +550,109 @@ async def test_answer_and_playbook_request_handle_null_dmi_safely(isolated_env):
         assert resp.status_code == 200
         assert history.Answer._share.answer_history[-1]["name"] == ""
         assert PlaybookRequest(playbook="demo", cli=Cli(), system_info=payload).name == ""
+
+
+async def test_nested_answer_and_normalize_edge_cases(isolated_env):
+    import tomlkit
+
+    storage = isolated_env["storage"]
+
+    # 1. None or empty-dict dotted siblings must not clobber a valid scalar
+    assert storage.nested_answer({"global": {"fqdn": "pve.local", "fqdn.source": None}}) == {"global": {"fqdn": "pve.local"}}
+    assert storage.nested_answer({"global": {"fqdn": "pve.local", "fqdn.source": {}}}) == {"global": {"fqdn": "pve.local"}}
+    assert storage.nested_answer({"global": {"fqdn": "pve.local", "fqdn.source": {"nested": None}}}) == {"global": {"fqdn": "pve.local"}}
+
+    # 2. None items inside list values are stripped cleanly for TOML serialization
+    cleaned = storage.nested_answer({"global": {"root-ssh-keys": ["ssh-ed25519 AAAA", None]}})
+    assert cleaned == {"global": {"root-ssh-keys": ["ssh-ed25519 AAAA"]}}
+    assert tomllib.loads(tomlkit.dumps(cleaned)) == cleaned
+
+    # 3. normalize_answer preserves static fqdn when fqdn.* siblings are empty/None
+    d1 = {"global": {"fqdn": "pve.local", "fqdn.source": ""}}
+    storage.normalize_answer(d1)
+    assert storage.nested_answer(d1) == {"global": {"fqdn": "pve.local"}}
+
+    d2 = {"global": {"fqdn": "pve.local", "fqdn.domain": None}}
+    storage.normalize_answer(d2)
+    assert storage.nested_answer(d2) == {"global": {"fqdn": "pve.local"}}
+
+    # 4. Empty fqdn.source alongside non-empty fqdn.domain defaults to from-dhcp (flat & nested)
+    d3 = {"global": {"fqdn.source": "", "fqdn.domain": "lab.local"}}
+    storage.normalize_answer(d3)
+    assert storage.nested_answer(d3) == {"global": {"fqdn": {"source": "from-dhcp", "domain": "lab.local"}}}
+
+    d4 = {"global": {"fqdn": {"source": "", "domain": "lab.local"}}}
+    storage.normalize_answer(d4)
+    assert storage.nested_answer(d4) == {"global": {"fqdn": {"source": "from-dhcp", "domain": "lab.local"}}}
+
+
+async def test_inheritance_nested_empty_values_and_mixed_dotted_overrides(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    # 1. Nested empty fqdn dict in child preserves Default's static fqdn
+    storage.answers["NestedEmptyFqdn"] = {
+        "must_contain": ["nested-empty-fqdn"],
+        "global": {"fqdn": {"source": ""}},
+    }
+    r1 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "nested-empty-fqdn"}}}))
+    assert tomllib.loads(r1.body.decode())["global"]["fqdn"] == "pveauto.testinstall"
+
+    # 2. Null or empty disk filter in child preserves Default's disk-list
+    for tag, child_disk in (
+        ("null-filter", {"filter.ID_SERIAL": None}),
+        ("empty-filter-dict", {"filter": {}}),
+        ("empty-filter-str", {"filter.ID_SERIAL": ""}),
+    ):
+        storage.answers[f"Child_{tag}"] = {"must_contain": [tag], "disk-setup": child_disk}
+        resp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": tag}}}))
+        ds = tomllib.loads(resp.body.decode())["disk-setup"]
+        assert ds["disk-list"] == ["sda", "sdb"]
+        assert "filter" not in ds
+
+    # 3. Top-level dotted child keys override Default conflicts just like nested sections
+    storage.answers["DottedDiskFilter"] = {
+        "must_contain": ["dotted-disk-filter"],
+        "disk-setup.filter.ID_SERIAL": "NVME*",
+    }
+    r_ddf = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "dotted-disk-filter"}}}))
+    ds_ddf = tomllib.loads(r_ddf.body.decode())["disk-setup"]
+    assert ds_ddf["filter"] == {"ID_SERIAL": "NVME*"}
+    assert "disk-list" not in ds_ddf
+
+    storage.answers["DottedGlobalFqdn"] = {
+        "must_contain": ["dotted-global-fqdn"],
+        "global.fqdn.domain": "lab.local",
+    }
+    r_dgf = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "dotted-global-fqdn"}}}))
+    assert tomllib.loads(r_dgf.body.decode())["global"]["fqdn"] == {"source": "from-dhcp", "domain": "lab.local"}
+
+    storage.answers["Default"]["global"].pop("root-password", None)
+    storage.answers["Default"]["global"]["root-password-hashed"] = "$6$default$hash"
+    storage.answers["DottedPlainPass"] = {
+        "must_contain": ["dotted-plain-pass"],
+        "global.root-password": "override-plain",
+    }
+    r_dpp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "dotted-plain-pass"}}}))
+    g_dpp = tomllib.loads(r_dpp.body.decode())["global"]
+    assert g_dpp["root-password"] == "override-plain"
+    assert "root-password-hashed" not in g_dpp
+
+    # 4. Null or empty disk-list in child preserves Default's filter and filter-match
+    storage.answers["Default"]["disk-setup"] = {
+        "filesystem": "zfs",
+        "zfs.raid": "raid1",
+        "filter.ID_SERIAL": "NVME*",
+        "filter-match": "all",
+    }
+    for tag, child_disk in (
+        ("null-disk-list", {"disk-list": None}),
+        ("empty-disk-list", {"disk-list": []}),
+        ("blank-disk-list", {"disk-list": ""}),
+    ):
+        storage.answers[f"Child_{tag}"] = {"must_contain": [tag], "disk-setup": child_disk}
+        resp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": tag}}}))
+        ds = tomllib.loads(resp.body.decode())["disk-setup"]
+        assert ds["filter"] == {"ID_SERIAL": "NVME*"}
+        assert ds["filter-match"] == "all"
+        assert "disk-list" not in ds
