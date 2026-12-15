@@ -43,6 +43,34 @@ def test_ssh_constructor_separator_and_config(tmp_path):
     assert get_hosts(str(tmp_path)) == ["node2"]
 
 
+def test_ssh_config_parsing_tolerates_formatting_and_malformed_lines(tmp_path):
+    cfg = tmp_path / "config"
+    cfg.write_text(
+        "\n".join(
+            [
+                "# leading comment",
+                "OrphanKey value-before-any-host",
+                "single_malformed_token",
+                "Host",
+                '  host\t"nodeA"',
+                "    HostName\t10.1.0.5",
+                "    User   admin",
+                "    BrokenOptionWithoutValue",
+                "Host   nodeB",
+                "    HostName 10.1.0.6",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    assert get_hosts(str(tmp_path)) == ["nodeA", "nodeB"]
+    s = Ssh(host="nodeA", path=str(tmp_path))
+    assert s.hostname == "10.1.0.5"
+    assert s.username == "admin"
+    assert set(get_hosts(str(tmp_path))) == {"nodeA", "nodeB"}
+
+
 async def test_post_playbook_returns_404_when_missing(isolated_env):
     main = isolated_env["main"]
     resp = await main.post_playbook(FakeRequest({"product": {"version": "9.1"}}), "nonexistent")

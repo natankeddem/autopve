@@ -9,10 +9,10 @@ def get_hosts(path: str = "data"):
     hosts = []
     try:
         with open(path, "r", encoding="utf-8") as f:
-            lines = f.readlines()
-            for line in lines:
-                if line.startswith("Host "):
-                    hosts.append(line.split(" ")[1].strip())
+            for line in f:
+                parts = line.strip().split(None, 1)
+                if len(parts) == 2 and parts[0].lower() == "host":
+                    hosts.append(parts[1].strip().replace('"', ""))
         return hosts
     except FileNotFoundError:
         return []
@@ -58,19 +58,23 @@ class Ssh(cli.Cli):
 
     def read_config(self) -> None:
         self._config = {}
+        current_host = None
         try:
             with open(self._config_path, "r", encoding="utf-8") as f:
-                lines = f.readlines()
-                for line in lines:
+                for line in f:
                     line = line.strip()
                     if line == "" or line.startswith("#"):
                         continue
-                    if line.startswith("Host "):
-                        current_host = line.split(" ", 1)[1].strip().replace('"', "")
-                        self._config[current_host] = {}
-                    else:
-                        key, value = line.split(" ", 1)
-                        self._config[current_host][key.strip()] = value.strip()
+                    parts = line.split(None, 1)
+                    if parts[0].lower() == "host":
+                        if len(parts) == 2:
+                            current_host = parts[1].strip().replace('"', "")
+                            self._config[current_host] = {}
+                        else:
+                            current_host = None
+                    elif current_host is not None and len(parts) == 2:
+                        key, value = parts
+                        self._config[current_host][key] = value.strip()
         except FileNotFoundError:
             self._config = {}
 
