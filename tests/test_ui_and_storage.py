@@ -617,3 +617,27 @@ def test_filter_and_mapping_keys_stay_strings_in_settings_ui(isolated_env, niceg
         "11:22:33:44:55:66": "true",
         "22:33:44:55:66:77": "[nic0]",
     }
+
+
+def test_settings_and_filter_remove_are_idempotent(isolated_env, nicegui_client):
+    from autopve.tabs.system import MustContain
+
+    storage = isolated_env["storage"]
+    storage.answers["DoubleRemove"] = {
+        "must_contain": ["node-1"],
+        "post-installation-webhook": {"url": "http://example/hook"},
+    }
+
+    with nicegui_client:
+        wh = PostInstallWebhook(answer="DoubleRemove")
+        wh.remove_key("url")
+        wh.remove_key("url")
+        assert "post-installation-webhook" not in storage.answers["DoubleRemove"]
+
+        mc = MustContain(answer="DoubleRemove")
+        row = mc._elements["node-1"]["row"]
+        rm_btn = [e for e in row.descendants() if isinstance(e, ui.button) and e._props.get("icon") == "remove"][0]
+        click_listener = [l for l in rm_btn._event_listeners.values() if l.type == "click"][0]
+        click_listener.handler(SimpleNamespace(sender=rm_btn, client=nicegui_client))
+        click_listener.handler(SimpleNamespace(sender=rm_btn, client=nicegui_client))
+        assert storage.answers["DoubleRemove"]["must_contain"] == []

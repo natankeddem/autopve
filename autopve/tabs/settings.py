@@ -148,6 +148,8 @@ class Setting(Tab):
         return False
 
     def remove_key(self, key: str):
+        if key not in self._elements:
+            return
         self._scroll.remove(self._elements[key]["row"])
         del self._elements[key]
         answer_data = storage.answer(self.answer)

@@ -62,6 +62,8 @@ class System(Tab):
                     answer_data[self.type].append(restriction)
 
         def remove_restriction(restriction):
+            if restriction not in self._elements:
+                return
             self.scroll.remove(self._elements[restriction]["row"])
             del self._elements[restriction]
             current = storage.answer(self.answer).get(self.type)
