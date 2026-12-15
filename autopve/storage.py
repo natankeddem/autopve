@@ -155,10 +155,13 @@ def resolve_fqdn_conflict(global_data: Dict[str, Any]) -> None:
         global_data["fqdn.source"] = "from-dhcp"
     elif isinstance(global_data.get("fqdn"), dict) and has_value(global_data["fqdn"].get("domain")) and not has_value(global_data["fqdn"].get("source")):
         global_data["fqdn"]["source"] = "from-dhcp"
-    if "fqdn.domain" in global_data and not has_value(global_data.get("fqdn.domain")) and (has_value(global_data.get("fqdn.source")) or nested_has_source):
-        del global_data["fqdn.domain"]
-    if isinstance(global_data.get("fqdn"), dict) and "domain" in global_data["fqdn"] and not has_value(global_data["fqdn"].get("domain")) and has_value(global_data["fqdn"].get("source")):
-        del global_data["fqdn"]["domain"]
+    for dotted_key in ("fqdn.domain", "fqdn.source"):
+        if dotted_key in global_data and not has_value(global_data.get(dotted_key)):
+            del global_data[dotted_key]
+    if isinstance(global_data.get("fqdn"), dict):
+        for sub_key in ("domain", "source"):
+            if sub_key in global_data["fqdn"] and not has_value(global_data["fqdn"].get(sub_key)):
+                del global_data["fqdn"][sub_key]
 
 
 def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:

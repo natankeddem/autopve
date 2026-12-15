@@ -954,3 +954,15 @@ async def test_blank_boolean_fields_are_omitted_non_destructively(isolated_env):
     assert "interface-name-pinning" not in parsed["network"]
     assert storage.answers["Default"]["global"]["reboot-on-error"] == ""
     assert storage.answers["Default"]["network.interface-name-pinning"]["enabled"] == ""
+
+
+async def test_blank_dynamic_fqdn_without_source_or_domain_is_pruned(isolated_env):
+    storage = isolated_env["storage"]
+
+    blank_flat = {"global": {"fqdn.source": "", "fqdn.domain": "  "}}
+    storage.normalize_answer(blank_flat)
+    assert storage.nested_answer(blank_flat) == {}
+
+    blank_nested = {"global": {"fqdn": {"source": "", "domain": "   "}}}
+    storage.normalize_answer(blank_nested)
+    assert storage.nested_answer(blank_nested) == {}
