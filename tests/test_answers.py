@@ -932,3 +932,25 @@ async def test_nic_pinning_strips_orphaned_mappings_non_destructively(isolated_e
         "enabled": True,
         "mapping": {"11:22:33:44:55:66": "nic1"},
     }
+
+
+async def test_blank_boolean_fields_are_omitted_non_destructively(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    storage.answers["Default"] = {
+        "global": {
+            "fqdn": "pve.local",
+            "root-password": "secret",
+            "reboot-on-error": "",
+        },
+        "network": {"source": "from-dhcp"},
+        "network.interface-name-pinning": {"enabled": ""},
+        "network.interface-name-pinning.mapping": {"aa:bb:cc:dd:ee:ff": "nic0"},
+    }
+    resp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "blank-bool-node"}}}))
+    parsed = tomllib.loads(resp.body.decode())
+    assert "reboot-on-error" not in parsed["global"]
+    assert "interface-name-pinning" not in parsed["network"]
+    assert storage.answers["Default"]["global"]["reboot-on-error"] == ""
+    assert storage.answers["Default"]["network.interface-name-pinning"]["enabled"] == ""

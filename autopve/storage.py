@@ -126,6 +126,16 @@ def _stringify_filter_entries(section: Any, *, include_nested_subsections: bool 
                     nested_pinning[key] = _coerce_str_scalar(value)
 
 
+def _normalize_bool_field(container: Dict[str, Any], key: str) -> None:
+    if key not in container:
+        return
+    coerced = coerce_bool(container[key])
+    if isinstance(coerced, bool):
+        container[key] = coerced
+    elif not has_value(coerced):
+        del container[key]
+
+
 def resolve_fqdn_conflict(global_data: Dict[str, Any]) -> None:
     """Resolve mutually exclusive static fqdn vs dynamic fqdn.* keys in place."""
     if not isinstance(global_data, dict):
@@ -166,8 +176,7 @@ def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
     global_data = data.get("global")
     if isinstance(global_data, dict):
         for key in _BOOL_KEYS["global"]:
-            if key in global_data:
-                global_data[key] = coerce_bool(global_data[key])
+            _normalize_bool_field(global_data, key)
 
         # fqdn = "..." and fqdn.source/fqdn.domain are mutually exclusive.
         # Prefer the dynamic variant when non-empty, since fqdn.domain is only valid with it.
@@ -180,14 +189,12 @@ def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
             else:
                 del global_data["root-password-hashed"]
 
-    if "network.interface-name-pinning.enabled" in data:
-        data["network.interface-name-pinning.enabled"] = coerce_bool(data["network.interface-name-pinning.enabled"])
+    _normalize_bool_field(data, "network.interface-name-pinning.enabled")
 
     pinning = data.get("network.interface-name-pinning")
     if isinstance(pinning, dict):
         for key in _BOOL_KEYS["network.interface-name-pinning"]:
-            if key in pinning:
-                pinning[key] = coerce_bool(pinning[key])
+            _normalize_bool_field(pinning, key)
         _stringify_str_map(pinning.get("mapping"))
         for key, value in list(pinning.items()):
             if isinstance(key, str) and key.startswith("mapping."):
@@ -217,11 +224,10 @@ def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
 
     network = data.get("network")
     if isinstance(network, dict):
-        if "interface-name-pinning.enabled" in network:
-            network["interface-name-pinning.enabled"] = coerce_bool(network["interface-name-pinning.enabled"])
+        _normalize_bool_field(network, "interface-name-pinning.enabled")
         nested_pinning = network.get("interface-name-pinning")
-        if isinstance(nested_pinning, dict) and "enabled" in nested_pinning:
-            nested_pinning["enabled"] = coerce_bool(nested_pinning["enabled"])
+        if isinstance(nested_pinning, dict):
+            _normalize_bool_field(nested_pinning, "enabled")
         _stringify_filter_entries(network, include_nested_subsections=True)
 
     # Proxmox rejects orphaned [network.interface-name-pinning.mapping] without enabled = true.
