@@ -1,10 +1,12 @@
 import asyncio
 import os
+import shlex
 import shutil
 from nicegui import ui  # type: ignore
 import yaml
 from autopve import elements as el
 from autopve import logo as logo
+from autopve import storage
 from autopve.tabs.settings import Global, Network, NetworkInterfacePinning, Disk, PostInstallWebhook, FirstBootHook
 from autopve.tabs.history import Answer, Playbook
 from autopve.tabs.system import MustContain, MustNotContain, SSHKey
@@ -13,6 +15,18 @@ from autopve.interfaces import cli
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def parse_requirements(text):
+    if not text:
+        return None, "No roles or collections found in requirements.yaml"
+    try:
+        reqs = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None, "Invalid YAML in requirements.yaml"
+    if not isinstance(reqs, dict) or ("roles" not in reqs and "collections" not in reqs):
+        return None, "No roles or collections found in requirements.yaml"
+    return reqs, None
 
 
 class Content:
@@ -155,25 +169,30 @@ class Content:
                     c = cli.Cli()
 
                     async def run_installers():
-                        reqs = yaml.load(editor.codemirror.value, Loader=yaml.SafeLoader)
-                        if not reqs or "roles" not in reqs and "collections" not in reqs:
-                            el.Notification("No roles or collections found in requirements.yaml", type="negative")
+                        if not storage.safe_name(self._playbook):
+                            el.Notification("Invalid playbook name", type="negative")
                             return
+                        reqs, err = parse_requirements(editor.codemirror.value)
+                        if err:
+                            el.Notification(err, type="negative")
+                            return
+                        req_file = shlex.quote(f"{root_path}/requirements.yaml")
                         if "roles" in reqs:
-                            cmd = f"ansible-galaxy role install -r {root_path}/requirements.yaml -p {root_path}/roles"
+                            roles_dir = shlex.quote(f"{root_path}/roles")
+                            cmd = f"ansible-galaxy role install -r {req_file} -p {roles_dir}"
                             await c.execute(cmd)
                         if "collections" in reqs:
-                            cmd = f"ansible-galaxy collection install -r {root_path}/requirements.yaml -p {root_path}/collections"
-                            # await c.execute(cmd, env={"ANSIBLE_COLLECTIONS_PATH": f"{root_path}/collections"})
+                            collections_dir = shlex.quote(f"{root_path}/collections")
+                            cmd = f"ansible-galaxy collection install -r {req_file} -p {collections_dir}"
                             await c.execute(cmd)
 
                     async def apply_requirements():
-                        if editor.codemirror.value:
-                            reqs = yaml.load(editor.codemirror.value, Loader=yaml.SafeLoader)
-                        else:
-                            reqs = None
-                        if not reqs or "roles" not in reqs and "collections" not in reqs:
-                            el.Notification("No roles or collections found in requirements.yaml", type="negative")
+                        if not storage.safe_name(self._playbook):
+                            el.Notification("Invalid playbook name", type="negative")
+                            return
+                        reqs, err = parse_requirements(editor.codemirror.value)
+                        if err:
+                            el.Notification(err, type="negative")
                         else:
                             for dir in ["roles", "collections"]:
                                 path = f"{root_path}/{dir}"

@@ -257,3 +257,80 @@ def test_pve_install_playbook_syntax():
         text=True,
     )
     assert res.returncode == 0, res.stderr + res.stdout
+
+
+async def test_playbook_requirements_apply_quotes_spaces_and_validates_yaml(isolated_env, nicegui_client, monkeypatch):
+    import shlex
+    from types import SimpleNamespace
+    from nicegui import core, ui
+    from autopve.content import Content, parse_requirements
+    from autopve.interfaces import cli as cli_mod
+
+    # Invalid YAML, scalar YAML, and empty content all return errors cleanly
+    assert parse_requirements(None)[0] is None
+    assert parse_requirements("")[0] is None
+    assert parse_requirements("123")[0] is None
+    assert parse_requirements("roles: [unterminated")[1] == "Invalid YAML in requirements.yaml"
+    assert parse_requirements("roles:\n  - name: demo\n")[1] is None
+
+    storage = isolated_env["storage"]
+    pb_name = "my playbook"
+    storage.mk_playbook(pb_name)
+    storage.set_playbook(
+        pb_name,
+        "requirements.yaml",
+        "roles:\n  - name: geerlingguy.docker\ncollections:\n  - name: community.general\n",
+    )
+
+    executed_cmds = []
+    timer_callbacks = []
+
+    async def fake_execute(self, command, max_output_lines=0, wait=True, env=None):
+        executed_cmds.append(command)
+        return cli_mod.Result(command=command, return_code=0)
+
+    def fake_timer(interval, callback, *, once=False, **kwargs):
+        timer_callbacks.append(callback)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+    monkeypatch.setattr(cli_mod.Cli, "execute", fake_execute)
+    monkeypatch.setattr(ui, "timer", fake_timer)
+
+    with nicegui_client:
+        content = Content()
+        await content.selected("playbook", pb_name)
+        apply_btn = [e for e in nicegui_client.elements.values() if isinstance(e, ui.button) and e.text == "Apply"][-1]
+        click_listener = [l for l in apply_btn._event_listeners.values() if l.type == "click"][0]
+        click_listener.handler(SimpleNamespace(sender=apply_btn, client=nicegui_client))
+
+        for _ in range(30):
+            if timer_callbacks:
+                break
+            await asyncio.sleep(0.02)
+        assert len(timer_callbacks) == 1
+        await timer_callbacks[0]()
+
+        dialogs = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)]
+        dialogs[-1].submit("exit")
+        await asyncio.sleep(0.02)
+
+    assert len(executed_cmds) == 2
+    assert shlex.split(executed_cmds[0], posix=True) == [
+        "ansible-galaxy",
+        "role",
+        "install",
+        "-r",
+        f"data/playbooks/{pb_name}/requirements.yaml",
+        "-p",
+        f"data/playbooks/{pb_name}/roles",
+    ]
+    assert shlex.split(executed_cmds[1], posix=True) == [
+        "ansible-galaxy",
+        "collection",
+        "install",
+        "-r",
+        f"data/playbooks/{pb_name}/requirements.yaml",
+        "-p",
+        f"data/playbooks/{pb_name}/collections",
+    ]
