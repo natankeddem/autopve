@@ -260,6 +260,22 @@ def test_mylogging_is_docker_no_resource_warning(isolated_env, monkeypatch):
 
 
 def test_pve_install_playbook_syntax():
+    import yaml
+
+    plays = yaml.safe_load((REPO_ROOT / "pve-install.yml").read_text(encoding="utf-8"))
+    inv = yaml.safe_load((REPO_ROOT / "inv.yml").read_text(encoding="utf-8"))
+    assert inv["all"]["vars"]["proxmox_validate_certs"] is False
+
+    proxmox_tasks = [t for t in plays[0]["tasks"] if "community.proxmox.proxmox" in t]
+    assert len(proxmox_tasks) == 2
+    for task in proxmox_tasks:
+        val = task["community.proxmox.proxmox"].get("validate_certs")
+        assert val is not None and "default(false)" in str(val)
+
+    pip_tasks = [t for t in plays[0]["tasks"] if "ansible.builtin.pip" in t]
+    assert len(pip_tasks) == 1
+    assert "--ignore-installed" in pip_tasks[0]["ansible.builtin.pip"].get("extra_args", "")
+
     ansible_bin = shutil.which("ansible-playbook") or str(os.path.join(os.path.dirname(sys.executable), "ansible-playbook"))
     if not os.path.exists(ansible_bin):
         pytest.skip("ansible-playbook not installed in test environment")

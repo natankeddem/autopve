@@ -13,7 +13,7 @@
       become: true
     - name: Install pip packages required by proxmox module...
       ansible.builtin.pip:
-        extra_args: --break-system-packages
+        extra_args: --break-system-packages --ignore-installed
         name:
           - proxmoxer>=2.3
       become: true
@@ -22,6 +22,7 @@
         api_host: "{{ ansible_host }}"
         api_user: "{{ proxmox_api_user }}"
         api_password: "{{ proxmox_api_password }}"
+        validate_certs: "{{ proxmox_validate_certs | default(false) }}"
         node: "{{ proxmox_node }}"
         hostname: "{{ lxc_hostname }}"
         vmid: "{{ lxc_id }}"
@@ -46,6 +47,7 @@
         api_host: "{{ ansible_host }}"
         api_user: "{{ proxmox_api_user }}"
         api_password: "{{ proxmox_api_password }}"
+        validate_certs: "{{ proxmox_validate_certs | default(false) }}"
         node: "{{ proxmox_node }}"
         hostname: "{{ lxc_hostname }}"
         state: started

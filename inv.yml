@@ -9,6 +9,7 @@ all:
     ansible_user: root
     proxmox_api_password: ##PASSWORD##
     proxmox_api_user: root@pam
+    proxmox_validate_certs: false
     proxmox_node: ##PROXMOXNODE##
     template_storage: local
     lxc_template: debian-13-standard_13.6-1_amd64.tar.zst
