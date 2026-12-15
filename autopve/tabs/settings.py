@@ -246,7 +246,7 @@ class Disk(Setting):
     def __init__(self, answer: str) -> None:
         keys = {
             "filesystem": {"description": "One of the following options: ext4, xfs, zfs, or btrfs.", "options": ["ext4", "xfs", "zfs", "btrfs"]},
-            "disk-list": {"description": 'List of disks to use. Useful if you are sure about the disk names. For example: disk_list = ["sda", "sdb"].'},
+            "disk-list": {"description": 'List of disks to use. Useful if you are sure about the disk names. For example: disk-list = ["sda", "sdb"].'},
             "filter": {"description": "Filter against UDEV properties to select the disks for the installation. See filters."},
             "filter-match": {
                 "description": 'Can be "any" or "all". Decides if a match of any filter is enough of if all filters need to match for a disk to be selected. Default is "any".',
@@ -300,10 +300,10 @@ class Disk(Setting):
     def key_valid(self, key: str) -> bool:
         if super().key_valid(key) is True:
             if "filter" in key and "disk-list" in self._elements.keys():
-                el.Notification(f"Can not add {key} when disk_list is utilized!", type="negative", timeout=5)
+                el.Notification(f"Can not add {key} when disk-list is utilized!", type="negative", timeout=5)
                 return False
             elif key == "disk-list" and any("filter" in k for k in self._elements.keys()):
-                el.Notification("Can not add disk_list when a filter is utilized!", type="negative", timeout=5)
+                el.Notification("Can not add disk-list when a filter is utilized!", type="negative", timeout=5)
                 return False
             return True
         return False

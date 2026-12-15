@@ -140,11 +140,21 @@ async def post_answer(request: Request) -> PlainTextResponse:
             elif "post-installation-webhook" not in default_data and "post-installation-webhook" in answer_data:
                 default_data["post-installation-webhook"] = answer_data["post-installation-webhook"]
             if "disk-setup" in default_data and "disk-setup" in answer_data:
-                if any("filter" in k for k in answer_data["disk-setup"]) and "disk_list" in default_data["disk-setup"]:
-                    del default_data["disk-setup"]["disk_list"]
-                if "disk_list" in answer_data["disk-setup"]:
+                if any("filter" in k for k in answer_data["disk-setup"]):
+                    default_data["disk-setup"].pop("disk-list", None)
+                    default_data["disk-setup"].pop("disk_list", None)
+                if "disk-list" in answer_data["disk-setup"] or "disk_list" in answer_data["disk-setup"]:
                     for key in list(default_data["disk-setup"].keys()):
                         if "filter" in key:
+                            del default_data["disk-setup"][key]
+                new_fs = answer_data["disk-setup"].get("filesystem")
+                if new_fs and new_fs != default_data["disk-setup"].get("filesystem"):
+                    for key in list(default_data["disk-setup"].keys()):
+                        if (
+                            (new_fs != "zfs" and key.startswith("zfs."))
+                            or (new_fs != "btrfs" and key.startswith("btrfs."))
+                            or (new_fs not in ("ext4", "xfs") and key.startswith("lvm."))
+                        ):
                             del default_data["disk-setup"][key]
                 default_data["disk-setup"].update(answer_data["disk-setup"])
             elif "disk-setup" not in default_data and "disk-setup" in answer_data:
