@@ -131,13 +131,19 @@ class Setting(Tab):
                                         row.classes("h-[40px]")
                                         el.DButton("Exit", on_click=lambda: dialog.submit("exit"))
                             await dialog
-                            if editor.value != (control.value or ""):
+                            editor_value = editor.value or ""
+                            if editor_value != (control.value or ""):
                                 if isinstance(control, el.FSelect):
-                                    if editor.value and editor.value not in control.options:
-                                        control.options.append(editor.value)
-                                    control.value = editor.value if editor.value else None
+                                    if control.label in self.keys and self.keys[control.label].get("type") == "bool":
+                                        section = storage.answer(self.answer).get(self.type)
+                                        stored = section.get(control.label, False) if isinstance(section, dict) else False
+                                        control.value = "true" if storage.coerce_bool(stored) is True else "false"
+                                    else:
+                                        if editor_value and editor_value not in control.options:
+                                            control.options.append(editor_value)
+                                        control.value = editor_value if editor_value else None
                                 else:
-                                    control.value = editor.value
+                                    control.value = editor_value
 
                         ui.button(icon="edit", on_click=lambda _, control=control: open_edit_dialog(control)).tooltip("Open Editor")
                     ui.button(icon="remove", on_click=lambda _, key=key: self.remove_key(key)).tooltip("Remove")

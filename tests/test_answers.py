@@ -933,6 +933,23 @@ async def test_nic_pinning_strips_orphaned_mappings_non_destructively(isolated_e
         "mapping": {"11:22:33:44:55:66": "nic1"},
     }
 
+    # 4. Disabled/unchecked Default pinning mappings must NOT leak into a child that enables pinning
+    storage.answers["Default"].pop("network.interface-name-pinning", None)
+    storage.answers["Default"]["network.interface-name-pinning.mapping"] = {"aa:bb:cc:dd:ee:ff": "nic0"}
+    storage.answers["PinChildOwnEnable"] = {
+        "must_contain": ["pin-child-own-enable"],
+        "network.interface-name-pinning": {"enabled": True},
+        "network.interface-name-pinning.mapping": {"11:22:33:44:55:66": "nic0"},
+    }
+    r4 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "pin-child-own-enable"}}}))
+    net4 = tomllib.loads(r4.body.decode())["network"]
+    assert net4["interface-name-pinning"] == {
+        "enabled": True,
+        "mapping": {"11:22:33:44:55:66": "nic0"},
+    }
+    # Stored Default mapping stays untouched (non-destructive)
+    assert storage.answers["Default"]["network.interface-name-pinning.mapping"] == {"aa:bb:cc:dd:ee:ff": "nic0"}
+
 
 async def test_blank_boolean_fields_are_omitted_non_destructively(isolated_env):
     main = isolated_env["main"]

@@ -157,6 +157,15 @@ async def post_answer(request: Request) -> PlainTextResponse:
                 child_net = child_nested["network"]
                 if "source" in child_net and not storage.has_value(child_net.get("source")) and storage.has_value(default_net.get("source")):
                     child_net.pop("source", None)
+                default_pinning = default_net.get("interface-name-pinning")
+                child_pinning = child_net.get("interface-name-pinning")
+                if (
+                    isinstance(default_pinning, dict)
+                    and isinstance(child_pinning, dict)
+                    and storage.coerce_bool(default_pinning.get("enabled")) is not True
+                    and storage.coerce_bool(child_pinning.get("enabled")) is True
+                ):
+                    default_pinning.pop("mapping", None)
             if isinstance(merged.get("disk-setup"), dict) and isinstance(child_nested.get("disk-setup"), dict):
                 default_disk = merged["disk-setup"]
                 child_disk = child_nested["disk-setup"]

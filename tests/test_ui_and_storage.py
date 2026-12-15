@@ -494,6 +494,36 @@ async def test_settings_edit_dialog_preserves_blank_select_on_unchanged_exit(iso
         assert control.value is None
         assert "" not in control.options
 
+        # Editing a bool select in CodeMirror (clearing or entering "yes") keeps UI and storage in sync
+        storage.answers["BoolEditSync"] = {"global": {"reboot-on-error": True}}
+        g2 = Global(answer="BoolEditSync")
+        row2 = g2._elements["reboot-on-error"]["row"]
+        control2 = g2._elements["reboot-on-error"]["control"]
+        edit_btn2 = [e for e in row2.descendants() if isinstance(e, ui.button) and e._props.get("icon") == "edit"][0]
+        click_listener2 = [l for l in edit_btn2._event_listeners.values() if l.type == "click"][0]
+
+        click_listener2.handler(SimpleNamespace(sender=edit_btn2, client=nicegui_client))
+        await asyncio.sleep(0.05)
+        cm = [e for e in nicegui_client.elements.values() if isinstance(e, ui.codemirror)][-1]
+        dlg = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)][-1]
+        cm.value = ""
+        dlg.submit("exit")
+        await asyncio.sleep(0.05)
+        assert storage.answers["BoolEditSync"]["global"]["reboot-on-error"] is False
+        assert control2.value == "false"
+        assert control2.options == ["true", "false"]
+
+        click_listener2.handler(SimpleNamespace(sender=edit_btn2, client=nicegui_client))
+        await asyncio.sleep(0.05)
+        cm = [e for e in nicegui_client.elements.values() if isinstance(e, ui.codemirror)][-1]
+        dlg = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)][-1]
+        cm.value = "yes"
+        dlg.submit("exit")
+        await asyncio.sleep(0.05)
+        assert storage.answers["BoolEditSync"]["global"]["reboot-on-error"] is True
+        assert control2.value == "true"
+        assert control2.options == ["true", "false"]
+
 
 def test_editor_handles_missing_playbook_file_without_crashing(isolated_env, nicegui_client):
     from autopve.tabs.editor import Editor
