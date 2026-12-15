@@ -169,3 +169,47 @@ async def test_root_password_and_hashed_mutual_exclusion(isolated_env):
     g4 = tomllib.loads(r4.body.decode())["global"]
     assert g4["root-password-hashed"] == "$6$default$hash"
     assert "root-password" not in g4
+
+
+async def test_disk_filter_match_selector_precision(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    # 1. Default(disk-list) + Child(filter-match only) keeps disk-list and drops orphan filter-match
+    storage.answers["FilterMatchOnly"] = {
+        "must_contain": ["fm-only"],
+        "disk-setup": {"filter-match": "all"},
+    }
+    r1 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "fm-only"}}}))
+    ds1 = tomllib.loads(r1.body.decode())["disk-setup"]
+    assert ds1["disk-list"] == ["sda", "sdb"]
+    assert "filter-match" not in ds1
+
+    # 2. Default(disk-list) + Child(filter.* + filter-match) drops disk-list and keeps both filter keys
+    storage.answers["FilterWithMatch"] = {
+        "must_contain": ["fm-with-filter"],
+        "disk-setup": {"filter.ID_SERIAL": "NVME*", "filter-match": "all"},
+    }
+    r2 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "fm-with-filter"}}}))
+    ds2 = tomllib.loads(r2.body.decode())["disk-setup"]
+    assert "disk-list" not in ds2
+    assert ds2["filter"] == {"ID_SERIAL": "NVME*"}
+    assert ds2["filter-match"] == "all"
+
+    # 3. Default(filter.* + filter-match="any") + Child(filter-match="all") preserves Default's filter.*
+    storage.answers["Default"]["disk-setup"] = {"filesystem": "zfs", "zfs.raid": "raid1", "filter.ID_SERIAL": "DEF*", "filter-match": "any"}
+    r3 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "fm-only"}}}))
+    ds3 = tomllib.loads(r3.body.decode())["disk-setup"]
+    assert ds3["filter"] == {"ID_SERIAL": "DEF*"}
+    assert ds3["filter-match"] == "all"
+
+    # 4. Default(filter.* + filter-match) + Child(disk-list) drops both filter.* and filter-match
+    storage.answers["DiskListChild"] = {
+        "must_contain": ["disk-list-child"],
+        "disk-setup": {"disk-list": ["nvme0n1"]},
+    }
+    r4 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "disk-list-child"}}}))
+    ds4 = tomllib.loads(r4.body.decode())["disk-setup"]
+    assert ds4["disk-list"] == ["nvme0n1"]
+    assert "filter" not in ds4
+    assert "filter-match" not in ds4

@@ -156,14 +156,16 @@ async def post_answer(request: Request) -> PlainTextResponse:
             elif "post-installation-webhook" not in default_data and "post-installation-webhook" in answer_data:
                 default_data["post-installation-webhook"] = answer_data["post-installation-webhook"]
             if "disk-setup" in default_data and "disk-setup" in answer_data:
-                if any("filter" in k for k in answer_data["disk-setup"]):
+                child_disk = dict(answer_data["disk-setup"])
+                child_filters = [k for k in child_disk if k == "filter" or k.startswith("filter.")]
+                if child_filters:
                     default_data["disk-setup"].pop("disk-list", None)
                     default_data["disk-setup"].pop("disk_list", None)
-                if "disk-list" in answer_data["disk-setup"] or "disk_list" in answer_data["disk-setup"]:
+                if "disk-list" in child_disk or "disk_list" in child_disk:
                     for key in list(default_data["disk-setup"].keys()):
-                        if "filter" in key:
+                        if key == "filter" or key == "filter-match" or key.startswith("filter."):
                             del default_data["disk-setup"][key]
-                new_fs = answer_data["disk-setup"].get("filesystem")
+                new_fs = child_disk.get("filesystem")
                 if new_fs and new_fs != default_data["disk-setup"].get("filesystem"):
                     for key in list(default_data["disk-setup"].keys()):
                         if (
@@ -172,7 +174,11 @@ async def post_answer(request: Request) -> PlainTextResponse:
                             or (new_fs not in ("ext4", "xfs") and key.startswith("lvm."))
                         ):
                             del default_data["disk-setup"][key]
-                default_data["disk-setup"].update(answer_data["disk-setup"])
+                default_data["disk-setup"].update(child_disk)
+                if ("disk-list" in default_data["disk-setup"] or "disk_list" in default_data["disk-setup"]) and not any(
+                    k == "filter" or k.startswith("filter.") for k in default_data["disk-setup"]
+                ):
+                    default_data["disk-setup"].pop("filter-match", None)
             elif "disk-setup" not in default_data and "disk-setup" in answer_data:
                 default_data["disk-setup"] = answer_data["disk-setup"]
             return response(answer, system_info, default_data)
