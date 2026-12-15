@@ -68,9 +68,9 @@ class Content:
                     self._tab_panels.classes("w-full h-full")
 
     async def _tab_changed_answer(self, e):
-        if e.value == "Must Contain":
+        if e.value == "Contains" and getattr(self, "_must_contain", None) is not None:
             self._must_contain.update()
-        elif e.value == "Must Not Contain":
+        elif e.value == "Doesn't Contain" and getattr(self, "_must_not_contain", None) is not None:
             self._must_not_contain.update()
 
     async def _build_tab_panels_answer(self):
