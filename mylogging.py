@@ -20,8 +20,12 @@ except OSError:
 
 def is_docker():
     path = "/proc/self/cgroup"
-    status = os.path.exists("/.dockerenv") or os.path.isfile(path) and any("docker" in line for line in open(path))
-    return status
+    if os.path.exists("/.dockerenv"):
+        return True
+    if os.path.isfile(path):
+        with open(path) as f:
+            return any("docker" in line for line in f)
+    return False
 
 
 if is_docker() is False or os.environ.get("VERBOSE_LOGGING", "FALSE") == "TRUE":

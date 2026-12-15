@@ -15,8 +15,10 @@ fi
 if ! getent group "$PGID" >/dev/null; then
   groupadd -g "$PGID" appgroup
 fi
-# Create user.
-useradd --create-home --shell /bin/bash --uid "$PUID" --gid "$PGID" appuser
+# Create user if it doesn't already exist.
+if ! id -u appuser >/dev/null 2>&1; then
+  useradd --create-home --shell /bin/bash --uid "$PUID" --gid "$PGID" appuser
+fi
 # Make matplotlib cache folder.
 mkdir -p /app/mpl
 # Make user the owner of the app directory.
@@ -40,4 +42,4 @@ fi
 
 # Switch to appuser and execute the Docker CMD or passed in command-line arguments.
 # Using setpriv let's it run as PID 1 which is required for proper signal handling (similar to gosu/su-exec).
-exec setpriv --reuid=$PUID --regid=$PGID --init-groups $@
+exec setpriv --reuid="$PUID" --regid="$PGID" --init-groups "$@"
