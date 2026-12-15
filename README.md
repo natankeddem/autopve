@@ -31,11 +31,17 @@ GUI configurable web server for Proxmox automated installation. More information
 
 1. Download `pve-install.yml` and `inv.yml`.
 
-2. Ensure you have a compatible Debian template available (Debian 13 or newer) and updated `inv.yml` accordingly.
+2. Install the latest `community.proxmox` Ansible collection (required by the playbook):
 
-3. Customize the `inv.yml` file to match your specific setup requirements.
+   ```bash
+   ansible-galaxy collection install community.proxmox --upgrade
+   ```
 
-4. Execute the Ansible playbook for Proxmox LXC container installation against your Proxmox host:
+3. Ensure you have a compatible Debian template available (Debian 13 or newer) and updated `inv.yml` accordingly.
+
+4. Customize the `inv.yml` file to match your specific setup requirements.
+
+5. Execute the Ansible playbook for Proxmox LXC container installation against your Proxmox host:
 
    ```bash
    ansible-playbook -i inv.yml pve-install.yml
