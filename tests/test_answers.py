@@ -996,3 +996,23 @@ async def test_legacy_disk_list_preserved_when_disk_list_key_is_blank(isolated_e
     parsed = tomllib.loads(resp.body.decode())
     assert parsed["disk-setup"]["disk-list"] == ["sda", "sdb"]
     assert "disk_list" not in parsed["disk-setup"]
+
+
+async def test_whitespace_only_filter_entries_are_ignored(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    storage.answers["Default"] = {"global": {"fqdn": "default.local"}}
+    storage.answers["SpaceMustContain"] = {
+        "must_contain": [" ", "\t"],
+        "global": {"fqdn": "space-match.local"},
+    }
+    storage.answers["SpaceMustNotContain"] = {
+        "must_contain": ["target-node"],
+        "must_not_contain": [" "],
+        "global": {"fqdn": "target.local"},
+    }
+    r1 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "other-node"}}}))
+    assert tomllib.loads(r1.body.decode())["global"]["fqdn"] == "default.local"
+    r2 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "target-node"}}}))
+    assert tomllib.loads(r2.body.decode())["global"]["fqdn"] == "target.local"

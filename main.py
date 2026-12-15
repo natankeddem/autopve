@@ -109,12 +109,12 @@ async def post_answer(request: Request) -> PlainTextResponse:
         must_contain = answer_data.get("must_contain")
         if isinstance(must_contain, list):
             for entry in must_contain:
-                if isinstance(entry, str) and len(entry) > 0 and entry in system_info_raw:
+                if isinstance(entry, str) and entry.strip() != "" and entry in system_info_raw:
                     match = True
         must_not_contain = answer_data.get("must_not_contain")
         if isinstance(must_not_contain, list):
             for entry in must_not_contain:
-                if isinstance(entry, str) and len(entry) > 0 and entry in system_info_raw:
+                if isinstance(entry, str) and entry.strip() != "" and entry in system_info_raw:
                     match = False
         if match is True:
             answer_data.pop("must_contain", None)
