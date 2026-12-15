@@ -54,11 +54,17 @@ class Setting(Tab):
             ui.separator()
             self._scroll = ui.scroll_area()
             self._scroll.classes("w-full h-[480px]")
+        self._hydrate_keys()
+
+    def _hydrate_keys(self):
         items = storage.answer(self.answer)
-        if self.type is not None and self.type in items:
-            for key, value in items[self.type].items():
+        section = items.get(self.type) if self.type is not None else None
+        if isinstance(section, dict):
+            for key, value in list(section.items()):
+                if value is None:
+                    continue
                 if isinstance(value, list):
-                    self.add_key(key, "[" + ",".join(str(v) for v in value) + "]", validate=False)
+                    self.add_key(key, "[" + ",".join(str(v) for v in value if v is not None) + "]", validate=False)
                 elif isinstance(value, bool):
                     self.add_key(key, str(value).lower(), validate=False)
                 elif key in self.keys and self.keys[key].get("type") == "bool":
@@ -134,7 +140,7 @@ class Setting(Tab):
         self._scroll.remove(self._elements[key]["row"])
         del self._elements[key]
         answer_data = storage.answer(self.answer)
-        if self.type in answer_data and key in answer_data[self.type]:
+        if isinstance(answer_data.get(self.type), dict) and key in answer_data[self.type]:
             del answer_data[self.type][key]
             if len(answer_data[self.type]) == 0:
                 del answer_data[self.type]
@@ -147,9 +153,13 @@ class Setting(Tab):
         if len(value) > 0:
             if key in self.keys and "type" in self.keys[key]:
                 key_type = self.keys[key]["type"]
-                if key_type == "list" and len(stripped) > 2 and stripped[0] == "[" and stripped[-1] == "]":
-                    l = stripped[1:-1].replace('"', "").replace("'", "").split(",")
-                    v = [item.strip() for item in l]
+                if key_type == "list" and len(stripped) >= 2 and stripped[0] == "[" and stripped[-1] == "]":
+                    inner = stripped[1:-1].strip()
+                    if not inner:
+                        v = []
+                    else:
+                        l = inner.replace('"', "").replace("'", "").split(",")
+                        v = [item.strip() for item in l]
                 elif key_type == "int":
                     try:
                         v = int(stripped)
@@ -161,9 +171,13 @@ class Setting(Tab):
                 else:
                     v = value
             else:
-                if len(stripped) > 2 and stripped[0] == "[" and stripped[-1] == "]":
-                    l = stripped[1:-1].replace('"', "").replace("'", "").split(",")
-                    v = [item.strip() for item in l]
+                if len(stripped) >= 2 and stripped[0] == "[" and stripped[-1] == "]":
+                    inner = stripped[1:-1].strip()
+                    if not inner:
+                        v = []
+                    else:
+                        l = inner.replace('"', "").replace("'", "").split(",")
+                        v = [item.strip() for item in l]
                 elif value.isascii() and value.isdigit():
                     v = int(value)
                 elif stripped.lower() in ("true", "false"):
@@ -172,9 +186,10 @@ class Setting(Tab):
                     v = value
         elif key in self.keys and self.keys[key].get("type") == "bool":
             v = False
-        if self.type not in storage.answer(self.answer):
-            storage.answer(self.answer)[self.type] = {}
-        storage.answer(self.answer)[self.type][key] = v
+        answer_data = storage.answer(self.answer)
+        if not isinstance(answer_data.get(self.type), dict):
+            answer_data[self.type] = {}
+        answer_data[self.type][key] = v
 
     def key_changed(self, value: str):
         if self.help is not None:
@@ -373,19 +388,21 @@ class NetworkInterfacePinning(Setting):
 
     def keys_controls(self):
         def control_pinning(enabled: bool):
+            answer_data = storage.answer(self.answer)
             if enabled is True:
-                if "network.interface-name-pinning" not in storage.answer(self.answer):
-                    storage.answer(self.answer)["network.interface-name-pinning"] = {}
-                storage.answer(self.answer)["network.interface-name-pinning"]["enabled"] = True
+                if not isinstance(answer_data.get("network.interface-name-pinning"), dict):
+                    answer_data["network.interface-name-pinning"] = {}
+                answer_data["network.interface-name-pinning"]["enabled"] = True
             else:
-                if "network.interface-name-pinning" in storage.answer(self.answer):
-                    del storage.answer(self.answer)["network.interface-name-pinning"]
+                if "network.interface-name-pinning" in answer_data:
+                    del answer_data["network.interface-name-pinning"]
 
         with ui.column() as col:
             col.classes("w-[560px] items-center")
             with ui.card() as card:
                 card.classes("w-full")
-                enabled = storage.coerce_bool(storage.answer(self.answer).get("network.interface-name-pinning", {}).get("enabled", False))
+                pinning_cfg = storage.answer(self.answer).get("network.interface-name-pinning")
+                enabled = storage.coerce_bool(pinning_cfg.get("enabled", False)) if isinstance(pinning_cfg, dict) else False
                 ui.checkbox(
                     text="Enable",
                     value=enabled is True,
@@ -401,15 +418,4 @@ class NetworkInterfacePinning(Setting):
             ui.separator()
             self._scroll = ui.scroll_area()
             self._scroll.classes("w-full h-[480px]")
-        items = storage.answer(self.answer)
-        if self.type is not None and self.type in items:
-            for key, value in items[self.type].items():
-                if isinstance(value, list):
-                    self.add_key(key, "[" + ",".join(str(v) for v in value) + "]", validate=False)
-                elif isinstance(value, bool):
-                    self.add_key(key, str(value).lower(), validate=False)
-                elif key in self.keys and self.keys[key].get("type") == "bool":
-                    coerced = storage.coerce_bool(value)
-                    self.add_key(key, str(coerced).lower() if isinstance(coerced, bool) else str(value), validate=False)
-                else:
-                    self.add_key(key, str(value), validate=False)
+        self._hydrate_keys()

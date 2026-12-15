@@ -376,3 +376,42 @@ async def test_playbook_dialog_blocks_whitespace_collision_overwrite(isolated_en
         assert all(v(pb_input.value) for v in pb_input.validation.values()) is True
         dialog.close()
         await t_copy
+
+
+def test_settings_hydration_handles_none_sections_none_values_and_empty_lists(isolated_env, nicegui_client):
+    storage = isolated_env["storage"]
+    storage.answers["HydrateEdge"] = {
+        "global": {"mailto": None, "fqdn": "a.b"},
+        "disk-setup": {"disk-list": []},
+        "network.interface-name-pinning": None,
+        "network.interface-name-pinning.mapping": None,
+    }
+    storage.answers["NullSection"] = {
+        "global": None,
+        "disk-setup": "invalid",
+    }
+
+    with nicegui_client:
+        g = Global(answer="HydrateEdge")
+        d = Disk(answer="HydrateEdge")
+        NetworkInterfacePinning(answer="HydrateEdge")
+
+        # None key value is skipped instead of being mutated to literal "None"
+        assert "mailto" not in g._elements
+        assert storage.answers["HydrateEdge"]["global"]["mailto"] is None
+        assert storage.answers["HydrateEdge"]["global"]["fqdn"] == "a.b"
+
+        # Empty list stays [] instead of being mutated to literal "[]"
+        assert storage.answers["HydrateEdge"]["disk-setup"]["disk-list"] == []
+        d.set_key("disk-list", "[ ]")
+        assert storage.answers["HydrateEdge"]["disk-setup"]["disk-list"] == []
+
+        # String-typed keys preserve literal "[]"
+        g.set_key("root-password", "[]")
+        assert storage.answers["HydrateEdge"]["global"]["root-password"] == "[]"
+
+        # None/non-dict sections do not crash hydration or set_key
+        g_null = Global(answer="NullSection")
+        Disk(answer="NullSection")
+        g_null.set_key("fqdn", "recovered.local")
+        assert storage.answers["NullSection"]["global"] == {"fqdn": "recovered.local"}
