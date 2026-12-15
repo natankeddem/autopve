@@ -35,6 +35,27 @@ async def test_must_contain_and_must_not_contain(isolated_env):
     assert tomllib.loads(resp_blocked.body.decode())["global"]["fqdn"] == "pveauto.testinstall"
 
 
+async def test_non_string_filter_entries_are_ignored(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+    storage.answers["NullFilters"] = {
+        "must_contain": None,
+        "must_not_contain": None,
+        "global": {"fqdn": "null.local"},
+    }
+    storage.answers["MixedFilters"] = {
+        "must_contain": [None, 123, {"k": "v"}, "match-me"],
+        "must_not_contain": [None, 456, "skip-me"],
+        "global": {"fqdn": "mixed.local"},
+    }
+
+    r1 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "match-me"}}}))
+    assert tomllib.loads(r1.body.decode())["global"]["fqdn"] == "mixed.local"
+
+    r2 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "match-me skip-me"}}}))
+    assert tomllib.loads(r2.body.decode())["global"]["fqdn"] == "pveauto.testinstall"
+
+
 async def test_fqdn_inheritance_default_fqdn_to_child_dhcp(isolated_env):
     main = isolated_env["main"]
     storage = isolated_env["storage"]

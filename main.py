@@ -97,13 +97,15 @@ async def post_answer(request: Request) -> PlainTextResponse:
     for answer in answers:
         answer_data = storage.answer(answer, copy=True)
         match = False
-        if "must_contain" in answer_data:
-            for entry in answer_data["must_contain"]:
-                if len(entry) > 0 and entry in system_info_raw:
+        must_contain = answer_data.get("must_contain")
+        if isinstance(must_contain, list):
+            for entry in must_contain:
+                if isinstance(entry, str) and len(entry) > 0 and entry in system_info_raw:
                     match = True
-        if "must_not_contain" in answer_data:
-            for entry in answer_data["must_not_contain"]:
-                if len(entry) > 0 and entry in system_info_raw:
+        must_not_contain = answer_data.get("must_not_contain")
+        if isinstance(must_not_contain, list):
+            for entry in must_not_contain:
+                if isinstance(entry, str) and len(entry) > 0 and entry in system_info_raw:
                     match = False
         if match is True:
             if "global" in default_data and "global" in answer_data:
