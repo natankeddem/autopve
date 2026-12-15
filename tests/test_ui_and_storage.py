@@ -46,9 +46,76 @@ async def test_drawer_file_upload_overwrite_and_sanitization(isolated_env, niceg
         assert (tmp_path / "data" / "files" / "escape.sh").read_bytes() == b"safe\n"
         assert not (tmp_path / "escape.sh").exists()
 
-        # Stream backwards compatibility in storage.mk_file
-        storage.mk_file("stream.txt", io.BytesIO(b"streamed"))
+        # Windows fakepath filename strips backslash path components
+        await trigger_upload(r"C:\fakepath\win-script.sh", b"win\n")
+        assert (tmp_path / "data" / "files" / "win-script.sh").read_bytes() == b"win\n"
+        assert "win-script.sh" in [r["name"] for r in drawer._files_table.rows]
+
+        # Special/invalid filenames (., .., NUL) are rejected and still reset upload widget
+        reset_calls = 0
+        orig_reset = upload_el.reset
+
+        def counted_reset():
+            nonlocal reset_calls
+            reset_calls += 1
+            return orig_reset()
+
+        upload_el.reset = counted_reset
+        await trigger_upload("..", b"bad")
+        await trigger_upload("bad\x00name.sh", b"bad")
+        assert reset_calls == 2
+        assert storage.mk_file(".", b"bad") is False
+        assert storage.mk_file("..", b"bad") is False
+        assert storage.mk_file("bad\x00name.sh", b"bad") is False
+
+        # Directory collision returns False, does not add row, and still resets upload widget
+        (tmp_path / "data" / "files" / "subdir").mkdir()
+        assert storage.mk_file("subdir", b"data") is False
+        await trigger_upload("subdir", b"data")
+        assert reset_calls == 3
+        assert "subdir" not in [r["name"] for r in drawer._files_table.rows]
+        assert "subdir" not in storage.files()
+
+        # Upload read exception notifies and still resets upload widget
+        class FailingUpload:
+            name = "boom.sh"
+
+            async def read(self):
+                raise RuntimeError("disk error")
+
+        fail_ev = UploadEventArguments(sender=upload_el, client=nicegui_client, file=FailingUpload())
+        for fn in upload_el._upload_handlers:
+            res = fn(fail_ev)
+            if asyncio.iscoroutine(res):
+                await res
+        assert reset_calls == 4
+        assert "boom.sh" not in [r["name"] for r in drawer._files_table.rows]
+
+        # Stream & memoryview compatibility in storage.mk_file
+        assert storage.mk_file("stream.txt", io.BytesIO(b"streamed")) is True
         assert (tmp_path / "data" / "files" / "stream.txt").read_bytes() == b"streamed"
+        assert storage.mk_file("mem.bin", memoryview(b"membytes")) is True
+        assert (tmp_path / "data" / "files" / "mem.bin").read_bytes() == b"membytes"
+
+        # rm_file refuses path traversal and directories, removes normal files
+        outside = tmp_path / "data" / "outside.txt"
+        outside.write_text("keep")
+        assert storage.mk_file("outside.txt", b"inside") is True
+        assert storage.rm_file("../outside.txt") is False
+        assert outside.exists()
+        assert (tmp_path / "data" / "files" / "outside.txt").exists()
+        assert storage.rm_file("subdir") is False
+        assert (tmp_path / "data" / "files" / "subdir").is_dir()
+        assert storage.rm_file("mem.bin") is True
+        assert not (tmp_path / "data" / "files" / "mem.bin").exists()
+
+        # files() returns empty list if data/files is missing, and mk_file recreates it
+        import shutil
+
+        shutil.rmtree(tmp_path / "data" / "files")
+        assert storage.files() == []
+        assert storage.mk_file("recreated.txt", b"ok") is True
+        assert storage.files() == ["recreated.txt"]
 
 
 def test_global_and_disk_key_validation(isolated_env, nicegui_client):

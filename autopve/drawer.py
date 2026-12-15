@@ -1,6 +1,5 @@
 from typing import Optional
 import copy
-import os
 from nicegui.events import KeyEventArguments, UploadEventArguments
 from nicegui import ui  # type: ignore
 from autopve import elements as el
@@ -111,13 +110,22 @@ class Drawer(object):
                     with ui.row():
 
                         async def handle_upload(e: UploadEventArguments):
-                            filename = os.path.basename(e.file.name)
+                            filename = storage.safe_filename(e.file.name)
                             if not filename:
+                                el.Notification("Failed to upload file!", type="negative", timeout=5)
+                                upload.reset()
                                 return
-                            data = await e.file.read()
-                            storage.mk_file(filename, data)
-                            self._add_file_to_table(filename)
-                            upload.reset()
+                            try:
+                                data = await e.file.read()
+                                if storage.mk_file(filename, data):
+                                    self._add_file_to_table(filename)
+                                else:
+                                    el.Notification(f"Failed to upload '{filename}'!", type="negative", timeout=5)
+                            except Exception:
+                                logger.exception(f"Failed to upload file '{filename}'")
+                                el.Notification(f"Failed to upload '{filename}'!", type="negative", timeout=5)
+                            finally:
+                                upload.reset()
 
                         async def start_upload(upload: ui.upload):
                             upload.run_method("pickFiles")

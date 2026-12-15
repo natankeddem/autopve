@@ -342,22 +342,48 @@ def cp_playbook(src_name: str, dest_name: str):
 
 
 def files():
-    return os.listdir("data/files")
+    try:
+        names = os.listdir("data/files")
+    except FileNotFoundError:
+        return []
+    return [name for name in names if os.path.isfile(os.path.join("data", "files", name))]
 
 
-def mk_file(name: str, data):
+def safe_filename(name: str) -> str:
+    if not isinstance(name, str):
+        return ""
+    # Browsers on Windows may include a fake drive path in the filename.
+    name = name.replace("\\", "/")
     safe_name = os.path.basename(name)
+    if safe_name in ("", ".", "..") or "\x00" in safe_name:
+        return ""
+    return safe_name
+
+
+def mk_file(name: str, data) -> bool:
+    safe_name = safe_filename(name)
     if not safe_name:
-        return
+        return False
+    os.makedirs(os.path.join("data", "files"), exist_ok=True)
     path = os.path.join("data", "files", safe_name)
+    if os.path.isdir(path):
+        return False
     with open(path, "wb") as dest:
-        if isinstance(data, (bytes, bytearray)):
+        if isinstance(data, (bytes, bytearray, memoryview)):
             dest.write(data)
         else:
             shutil.copyfileobj(data, dest)
+    return True
 
 
-def rm_file(name: str):
-    path = f"data/files/{name}"
-    if os.path.exists(path):
+def rm_file(name: str) -> bool:
+    if not isinstance(name, str) or "/" in name or "\\" in name:
+        return False
+    safe_name = safe_filename(name)
+    if not safe_name:
+        return False
+    path = os.path.join("data", "files", safe_name)
+    if os.path.isfile(path) or os.path.islink(path):
         os.remove(path)
+        return True
+    return False
