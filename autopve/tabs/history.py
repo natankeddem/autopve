@@ -281,10 +281,12 @@ class Playbook(Tab):
                                         if history["timestamp"] == e.args["data"]["timestamp"]:
                                             cli_instance: cli.Cli = history["cli"]
                                             cli_instance.register_terminal(terminal, prefix=True)
-                                    with el.WRow() as row:
-                                        ui.spinner(type="dots", size="32px").bind_visibility_from(cli_instance, "is_busy", value=True)
-                                        el.DButton("Kill Playbook", on_click=lambda: cli_instance.terminate()).bind_visibility_from(cli_instance, "is_busy", value=True)
-                                        ui.spinner(type="dots", size="32px").bind_visibility_from(cli_instance, "is_busy", value=True)
+                                            break
+                                    if cli_instance is not None:
+                                        with el.WRow() as row:
+                                            ui.spinner(type="dots", size="32px").bind_visibility_from(cli_instance, "is_busy", value=True)
+                                            el.DButton("Kill Playbook", on_click=lambda: cli_instance.terminate()).bind_visibility_from(cli_instance, "is_busy", value=True)
+                                            ui.spinner(type="dots", size="32px").bind_visibility_from(cli_instance, "is_busy", value=True)
                         with el.WRow() as row:
                             row.classes("h-[40px]")
                             el.DButton("Exit", on_click=lambda: dialog.submit("exit"))
