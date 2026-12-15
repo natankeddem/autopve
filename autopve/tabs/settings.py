@@ -59,6 +59,8 @@ class Setting(Tab):
             for key, value in items[self.type].items():
                 if isinstance(value, list):
                     self.add_key(key, "[" + ",".join(str(v) for v in value) + "]")
+                elif isinstance(value, bool):
+                    self.add_key(key, str(value).lower())
                 else:
                     self.add_key(key, str(value))
 
@@ -127,8 +129,11 @@ class Setting(Tab):
     def remove_key(self, key: str):
         self._scroll.remove(self._elements[key]["row"])
         del self._elements[key]
-        if key in storage.answer(self.answer)[self.type]:
-            del storage.answer(self.answer)[self.type][key]
+        answer_data = storage.answer(self.answer)
+        if self.type in answer_data and key in answer_data[self.type]:
+            del answer_data[self.type][key]
+            if len(answer_data[self.type]) == 0:
+                del answer_data[self.type]
 
     def set_key(self, key: str, value: str):
         v: Any = ""
@@ -139,6 +144,8 @@ class Setting(Tab):
                     v = [v.strip() for v in l]
                 elif self.keys[key]["type"] == "int":
                     v = int(value)
+                elif self.keys[key]["type"] == "bool":
+                    v = value.strip().lower() == "true"
                 else:
                     v = value
             else:
@@ -147,6 +154,8 @@ class Setting(Tab):
                     v = [v.strip() for v in l]
                 elif value.isnumeric():
                     v = int(value)
+                elif value.strip().lower() in ("true", "false"):
+                    v = value.strip().lower() == "true"
                 else:
                     v = value
         if self.type not in storage.answer(self.answer):
@@ -210,10 +219,13 @@ class Global(Setting):
             },
             "root-ssh-keys": {"description": "Optional. SSH public keys to add to the root users authorized_keys file after the installation."},
             "reboot-on-error": {
-                "description": "If set to true, the installer will reboot automatically when an error is encountered. The default behavior is to wait to give the administrator a chance to investigate why the installation failed."
+                "description": "If set to true, the installer will reboot automatically when an error is encountered. The default behavior is to wait to give the administrator a chance to investigate why the installation failed.",
+                "type": "bool",
+                "options": ["true", "false"],
             },
             "reboot-mode": {
-                "description": "Optional. Specifies whether the target machine should be rebooted or powered off after a successful installation. Options are reboot (default) and power-off."
+                "description": "Optional. Specifies whether the target machine should be rebooted or powered off after a successful installation. Options are reboot (default) and power-off.",
+                "options": ["reboot", "power-off"],
             },
         }
         super().__init__(answer, type="global", keys=keys)
@@ -353,7 +365,11 @@ class NetworkInterfacePinning(Setting):
             col.classes("w-[560px] items-center")
             with ui.card() as card:
                 card.classes("w-full")
-                ui.checkbox(text="Enable", value="network.interface-name-pinning" in storage.answer(self.answer), on_change=lambda e: control_pinning(e.value))
+                ui.checkbox(
+                    text="Enable",
+                    value=bool(storage.answer(self.answer).get("network.interface-name-pinning", {}).get("enabled", False)),
+                    on_change=lambda e: control_pinning(e.value),
+                )
                 with ui.row() as row:
                     row.classes("w-full items-center justify-between")
                     with ui.row() as row:
@@ -369,5 +385,7 @@ class NetworkInterfacePinning(Setting):
             for key, value in items[self.type].items():
                 if isinstance(value, list):
                     self.add_key(key, "[" + ",".join(str(v) for v in value) + "]")
+                elif isinstance(value, bool):
+                    self.add_key(key, str(value).lower())
                 else:
                     self.add_key(key, str(value))
