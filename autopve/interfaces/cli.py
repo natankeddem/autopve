@@ -110,7 +110,9 @@ class Cli:
         c = shlex.split(command, posix=True)
         try:
             if env:
-                env.update(os.environ.copy())
+                merged_env = os.environ.copy()
+                merged_env.update(env)
+                env = merged_env
             process = await asyncio.create_subprocess_exec(*c, stdout=PIPE, stderr=PIPE, env=env)
         except Exception as e:
             self._busy = False
