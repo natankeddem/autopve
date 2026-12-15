@@ -275,6 +275,31 @@ async def test_filter_tabs_refresh_on_tab_change(isolated_env, nicegui_client):
         assert content._must_not_contain.last_update_timestamp == Answer._share.last_timestamp
 
 
+def test_filter_tabs_ignore_malformed_stored_entries(isolated_env, nicegui_client):
+    from autopve.tabs.system import MustContain, MustNotContain
+
+    storage = isolated_env["storage"]
+    storage.answers["NullFilters"] = {
+        "must_contain": None,
+        "must_not_contain": "not-a-list",
+    }
+    storage.answers["MixedFilters"] = {
+        "must_contain": [None, 123, {"k": "v"}, "   ", "valid-match"],
+        "must_not_contain": [456, "valid-block"],
+    }
+
+    with nicegui_client:
+        mc_null = MustContain(answer="NullFilters")
+        mnc_null = MustNotContain(answer="NullFilters")
+        assert list(mc_null._elements.keys()) == []
+        assert list(mnc_null._elements.keys()) == []
+
+        mc_mixed = MustContain(answer="MixedFilters")
+        mnc_mixed = MustNotContain(answer="MixedFilters")
+        assert list(mc_mixed._elements.keys()) == ["valid-match"]
+        assert list(mnc_mixed._elements.keys()) == ["valid-block"]
+
+
 async def test_playbook_history_dialog_guards_missing_cli_instance(isolated_env, nicegui_client):
     with nicegui_client:
         pb = Playbook(answer=None)

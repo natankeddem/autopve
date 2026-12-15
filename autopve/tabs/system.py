@@ -39,14 +39,13 @@ class System(Tab):
                 ui.separator()
                 self.scroll = ui.scroll_area()
                 self.scroll.classes("w-full h-[480px]")
-            restrictions = []
-            if self.type in storage.answer(self.answer):
-                restrictions = storage.answer(self.answer)[self.type]
+            stored = storage.answer(self.answer).get(self.type)
+            restrictions = stored if isinstance(stored, list) else []
             for restriction in restrictions:
                 add_restriction(restriction)
 
         def add_restriction(restriction: str):
-            if restriction is not None and restriction.strip() != "" and restriction not in self._elements.keys():
+            if isinstance(restriction, str) and restriction.strip() != "" and restriction not in self._elements.keys():
                 with self.scroll:
                     with ui.row() as row:
                         row.classes("w-full items-center justify-between")
@@ -56,16 +55,18 @@ class System(Tab):
                         }
                         self._elements[restriction]["control"].classes("w-[420px]")
                         ui.button(icon="remove", on_click=lambda _, r=restriction: remove_restriction(r))
-                if self.type not in storage.answer(self.answer):
-                    storage.answer(self.answer)[self.type] = []
-                if restriction not in storage.answer(self.answer)[self.type]:
-                    storage.answer(self.answer)[self.type].append(restriction)
+                answer_data = storage.answer(self.answer)
+                if not isinstance(answer_data.get(self.type), list):
+                    answer_data[self.type] = []
+                if restriction not in answer_data[self.type]:
+                    answer_data[self.type].append(restriction)
 
         def remove_restriction(restriction):
             self.scroll.remove(self._elements[restriction]["row"])
             del self._elements[restriction]
-            if restriction in storage.answer(self.answer)[self.type]:
-                storage.answer(self.answer)[self.type].remove(restriction)
+            current = storage.answer(self.answer).get(self.type)
+            if isinstance(current, list) and restriction in current:
+                current.remove(restriction)
 
         restriction_controls()
 
