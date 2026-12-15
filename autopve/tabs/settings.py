@@ -61,19 +61,19 @@ class Setting(Tab):
         section = items.get(self.type) if self.type is not None else None
         if isinstance(section, dict):
             for key, value in list(section.items()):
-                if value is None:
+                if value is None or isinstance(value, dict):
                     continue
                 if isinstance(value, list):
-                    self.add_key(key, "[" + ",".join(str(v) for v in value if v is not None) + "]", validate=False)
+                    self.add_key(key, "[" + ",".join(str(v) for v in value if v is not None) + "]", validate=False, hydrating=True)
                 elif isinstance(value, bool):
-                    self.add_key(key, str(value).lower(), validate=False)
+                    self.add_key(key, str(value).lower(), validate=False, hydrating=True)
                 elif key in self.keys and self.keys[key].get("type") == "bool":
                     coerced = storage.coerce_bool(value)
-                    self.add_key(key, str(coerced).lower() if isinstance(coerced, bool) else str(value), validate=False)
+                    self.add_key(key, str(coerced).lower() if isinstance(coerced, bool) else str(value), validate=False, hydrating=True)
                 else:
-                    self.add_key(key, str(value), validate=False)
+                    self.add_key(key, str(value), validate=False, hydrating=True)
 
-    def add_key(self, key: str, value: str = "", validate: bool = True):
+    def add_key(self, key: str, value: str = "", validate: bool = True, hydrating: bool = False):
         is_valid = self.key_valid(key) if validate else Setting.key_valid(self, key)
         if is_valid is True:
             with self._scroll:
@@ -85,28 +85,36 @@ class Setting(Tab):
                             options = self.keys[key]["options"]
                             if value != "" and value not in self.keys[key]["options"]:
                                 options.append(value)
+                            on_select_change = lambda e, key=key: self.set_key(key, e.value) if e.value is not None else None
                             control = el.FSelect(
                                 label=key,
                                 options=options,
                                 with_input=True,
                                 new_value_mode="add-unique",
-                                on_change=lambda e, key=key: self.set_key(key, e.value) if e.value is not None else None,
+                                on_change=None if hydrating else on_select_change,
                             )
                         else:
+                            on_input_change = lambda e, key=key: self.set_key(key, e.value)
                             control = el.FInput(
                                 label=key,
                                 password=True if key == "root-password" else False,
                                 password_toggle_button=False,
-                                on_change=lambda e, key=key: self.set_key(key, e.value),
+                                on_change=None if hydrating else on_input_change,
                             )
                         self._elements[key] = {
                             "control": control,
                             "row": key_row,
                         }
                         if isinstance(control, el.FSelect):
-                            control.value = self.keys[key]["options"][0] if value == "" else value
+                            if hydrating:
+                                control.value = None if value == "" else value
+                                control.on_value_change(on_select_change)
+                            else:
+                                control.value = self.keys[key]["options"][0] if value == "" else value
                         else:
                             control.value = value
+                            if hydrating:
+                                control.on_value_change(on_input_change)
                         if key in self.keys:
                             with ui.button(icon="help"):
                                 ui.tooltip(self.keys[key]["description"])
@@ -117,7 +125,7 @@ class Setting(Tab):
                                     with el.WColumn() as col:
                                         col.classes("w-full h-full")
                                         ui.label(control.label).classes("text-secondary text-h4")
-                                        editor = ui.codemirror(control.value, language="JSON", theme="vscodeDark", on_change=lambda e: self.set_key(control.label, e.value))
+                                        editor = ui.codemirror(control.value or "", language="JSON", theme="vscodeDark", on_change=lambda e: self.set_key(control.label, e.value))
                                         editor.classes("w-full h-full")
                                     with el.WRow() as row:
                                         row.classes("h-[40px]")

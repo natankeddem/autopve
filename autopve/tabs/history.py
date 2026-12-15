@@ -259,7 +259,8 @@ class Answer(Tab):
         if request == "confirm":
             rows = await self.grid.get_selected_rows()
             for row in rows:
-                self._share.answer_history.remove(row)
+                if row in self._share.answer_history:
+                    self._share.answer_history.remove(row)
             self.update()
         self._set_selection()
 
@@ -295,9 +296,11 @@ class Playbook(Tab):
                         with el.WRow() as row:
                             row.classes("h-[40px]")
                             el.DButton("Exit", on_click=lambda: dialog.submit("exit"))
-                await dialog
-                if cli_instance is not None:
-                    cli_instance.release_terminal(terminal)
+                try:
+                    await dialog
+                finally:
+                    if cli_instance is not None:
+                        cli_instance.release_terminal(terminal)
 
         with el.WColumn() as col:
             col.classes("h-full")

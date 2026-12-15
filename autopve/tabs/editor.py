@@ -15,7 +15,8 @@ class Editor:
 
     def _build(self):
         async def handle_change(e: ValueChangeEventArguments) -> None:
-            storage.set_playbook(self.playbook, self.file, e.value)
+            if isinstance(e.value, str):
+                storage.set_playbook(self.playbook, self.file, e.value)
 
-        data = storage.get_playbook(self.playbook, self.file)
+        data = storage.get_playbook(self.playbook, self.file) or ""
         self.codemirror = ui.codemirror(data, language="YAML" if self.file.endswith(".yaml") else "TOML", theme="vscodeDark", on_change=handle_change).classes("w-full h-full")

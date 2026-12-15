@@ -195,22 +195,17 @@ class Drawer(object):
             with el.DBody(height="fit", width="[320px]"):
                 with el.WColumn():
                     existing_answers = list(storage.answers.keys())
-                    all_answers = list(existing_answers)
-                    for existing in existing_answers:
+                    other_answers = [existing for existing in existing_answers if cp or existing != name]
+                    all_answers = list(other_answers)
+                    for existing in other_answers:
                         spaceless_existing = existing.replace(" ", "")
                         if spaceless_existing not in all_answers:
                             all_answers.append(spaceless_existing)
-                    if name != "" and cp is False:
-                        if name in all_answers:
-                            all_answers.remove(name)
-                        spaceless_name = name.replace(" ", "")
-                        if spaceless_name in all_answers:
-                            all_answers.remove(spaceless_name)
 
                     def answer_check(value: str) -> Optional[bool]:
                         stripped = value.strip()
                         spaceless = value.replace(" ", "")
-                        if len(spaceless) == 0:
+                        if not stripped:
                             return False
                         if stripped in all_answers or spaceless in all_answers:
                             return False
@@ -230,7 +225,7 @@ class Drawer(object):
 
         result = await answer_dialog
         answer = answer_input.value.strip()
-        if result == "save" and name != answer:
+        if result == "save" and answer and name != answer:
             if answer in storage.answers:
                 el.Notification(f"Answer '{answer}' already exists!", type="negative", timeout=5)
                 return
@@ -238,7 +233,7 @@ class Drawer(object):
                 storage.answers[answer] = storage.answer(name, copy=True)
                 if cp is False:
                     del storage.answers[name]
-                    for row in self._answers_table.rows:
+                    for row in list(self._answers_table.rows):
                         if name == row["name"]:
                             self._answers_table.remove_row(row)
             else:
@@ -252,22 +247,17 @@ class Drawer(object):
             with el.DBody(height="fit", width="[320px]"):
                 with el.WColumn():
                     existing_playbooks = storage.playbooks()
-                    all_playbooks = list(existing_playbooks)
-                    for pb in existing_playbooks:
+                    other_playbooks = [pb for pb in existing_playbooks if cp or pb != name]
+                    all_playbooks = list(other_playbooks)
+                    for pb in other_playbooks:
                         spaceless_pb = pb.replace(" ", "")
                         if spaceless_pb not in all_playbooks:
                             all_playbooks.append(spaceless_pb)
-                    if name != "" and cp is False:
-                        if name in all_playbooks:
-                            all_playbooks.remove(name)
-                        spaceless_name = name.replace(" ", "")
-                        if spaceless_name in all_playbooks:
-                            all_playbooks.remove(spaceless_name)
 
                     def playbook_check(value: str) -> Optional[bool]:
                         stripped = value.strip()
                         spaceless = value.replace(" ", "")
-                        if len(spaceless) == 0 or not storage.safe_name(stripped):
+                        if not stripped or not storage.safe_name(stripped):
                             return False
                         if stripped in all_playbooks or spaceless in all_playbooks:
                             return False
@@ -289,14 +279,14 @@ class Drawer(object):
 
         result = await playbook_dialog
         playbook = playbook_input.value.strip()
-        if result == "save" and name != playbook:
+        if result == "save" and playbook and name != playbook:
             if name in storage.playbooks():
                 if not storage.cp_playbook(name, playbook):
                     el.Notification(f"Could not save playbook '{playbook}'!", type="negative", timeout=5)
                     return
                 if cp is False:
                     storage.rm_playbook(name)
-                    for row in self._playbooks_table.rows:
+                    for row in list(self._playbooks_table.rows):
                         if name == row["name"]:
                             self._playbooks_table.remove_row(row)
             elif not storage.mk_playbook(playbook):

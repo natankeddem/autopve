@@ -332,6 +332,18 @@ async def test_playbook_history_dialog_guards_missing_cli_instance(isolated_env,
         await t2
         assert len(c._stdout_terminals) == 0
 
+        # Cancelling the dialog task (e.g. client disconnect) still releases the terminal
+        t3 = asyncio.create_task(fire(ev_found))
+        await asyncio.sleep(0.05)
+        assert len(c._stdout_terminals) == 1
+        t3.cancel()
+        try:
+            await t3
+        except asyncio.CancelledError:
+            pass
+        assert len(c._stdout_terminals) == 0
+        assert len(c._stderr_terminals) == 0
+
 
 async def test_playbook_dialog_blocks_whitespace_collision_overwrite(isolated_env, nicegui_client):
     from autopve import elements as el
@@ -377,6 +389,17 @@ async def test_playbook_dialog_blocks_whitespace_collision_overwrite(isolated_en
         dialog.close()
         await t_copy
 
+        # When both "my pb" and "mypb" exist, renaming "my pb" still rejects "mypb"
+        storage.mk_playbook("mypb")
+        t_rename_both = asyncio.create_task(open_dialog("my pb", cp=False))
+        await asyncio.sleep(0.05)
+        pb_input = [e for e in nicegui_client.elements.values() if isinstance(e, el.VInput)][-1]
+        dialog = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)][-1]
+        pb_input.value = "mypb"
+        assert all(v(pb_input.value) for v in pb_input.validation.values()) is False
+        dialog.close()
+        await t_rename_both
+
 
 def test_settings_hydration_handles_none_sections_none_values_and_empty_lists(isolated_env, nicegui_client):
     storage = isolated_env["storage"]
@@ -415,6 +438,44 @@ def test_settings_hydration_handles_none_sections_none_values_and_empty_lists(is
         Disk(answer="NullSection")
         g_null.set_key("fqdn", "recovered.local")
         assert storage.answers["NullSection"]["global"] == {"fqdn": "recovered.local"}
+
+        # Opening a settings tab must NOT corrupt nested dicts or blank select values
+        storage.answers["NonDestructiveHydrate"] = {
+            "global": {
+                "fqdn": {"source": "from-dhcp", "domain": "lab.local"},
+                "reboot-on-error": "",
+            },
+            "disk-setup": {
+                "lvm": {"hdsize": 50},
+                "filesystem": "",
+            },
+        }
+        g_nd = Global(answer="NonDestructiveHydrate")
+        d_nd = Disk(answer="NonDestructiveHydrate")
+        assert storage.answers["NonDestructiveHydrate"]["global"]["fqdn"] == {
+            "source": "from-dhcp",
+            "domain": "lab.local",
+        }
+        assert storage.answers["NonDestructiveHydrate"]["global"]["reboot-on-error"] == ""
+        assert g_nd._elements["reboot-on-error"]["control"].value is None
+        assert storage.answers["NonDestructiveHydrate"]["disk-setup"]["lvm"] == {"hdsize": 50}
+        assert storage.answers["NonDestructiveHydrate"]["disk-setup"]["filesystem"] == ""
+        assert d_nd._elements["filesystem"]["control"].value is None
+        # Subsequent user edit still persists normally
+        g_nd._elements["reboot-on-error"]["control"].value = "false"
+        assert storage.answers["NonDestructiveHydrate"]["global"]["reboot-on-error"] is False
+
+
+def test_editor_handles_missing_playbook_file_without_crashing(isolated_env, nicegui_client):
+    from autopve.tabs.editor import Editor
+
+    storage = isolated_env["storage"]
+    tmp_path = isolated_env["tmp_path"]
+    (tmp_path / "data" / "playbooks" / "legacy_pb").mkdir(parents=True)
+
+    with nicegui_client:
+        ed = Editor(playbook="legacy_pb", file="requirements.yaml")
+        assert ed.codemirror.value == ""
 
 
 async def test_answer_dialog_blocks_copy_and_rename_collisions(isolated_env, nicegui_client):
@@ -460,7 +521,7 @@ async def test_answer_dialog_blocks_copy_and_rename_collisions(isolated_env, nic
         await asyncio.sleep(0.05)
         ans_input = [e for e in nicegui_client.elements.values() if isinstance(e, el.VInput)][-1]
         dialog = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)][-1]
-        for candidate in ("my ans", " my ans ", "myans", " myans "):
+        for candidate in ("my ans", " my ans ", "myans", " myans ", "\t", " \t "):
             ans_input.value = candidate
             assert all(v(ans_input.value) for v in ans_input.validation.values()) is False
         ans_input.value = " my ans "
@@ -468,3 +529,17 @@ async def test_answer_dialog_blocks_copy_and_rename_collisions(isolated_env, nic
         await t_rename
         assert storage.answers["my ans"]["global"]["fqdn"] == "original.local"
         assert "other" in storage.answers
+
+        # When both "my ans" and "myans" exist, renaming "my ans" still rejects "myans"
+        storage.answers["myans"] = {"global": {"fqdn": "spaceless.local"}}
+        t_rename_both = asyncio.create_task(open_dialog("my ans", cp=False))
+        await asyncio.sleep(0.05)
+        ans_input = [e for e in nicegui_client.elements.values() if isinstance(e, el.VInput)][-1]
+        dialog = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)][-1]
+        ans_input.value = "myans"
+        assert all(v(ans_input.value) for v in ans_input.validation.values()) is False
+        ans_input.value = "\t"
+        dialog.submit("save")
+        await t_rename_both
+        assert "" not in storage.answers
+        assert "my ans" in storage.answers
