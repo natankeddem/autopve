@@ -110,6 +110,12 @@ async def post_answer(request: Request) -> PlainTextResponse:
                     match = False
         if match is True:
             if "global" in default_data and "global" in answer_data:
+                if any(k.startswith("fqdn.") for k in answer_data["global"]):
+                    default_data["global"].pop("fqdn", None)
+                if "fqdn" in answer_data["global"]:
+                    for key in list(default_data["global"].keys()):
+                        if key.startswith("fqdn."):
+                            del default_data["global"][key]
                 default_data["global"].update(answer_data["global"])
             elif "global" not in default_data and "global" in answer_data:
                 default_data["global"] = answer_data["global"]

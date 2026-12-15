@@ -218,6 +218,17 @@ class Global(Setting):
         }
         super().__init__(answer, type="global", keys=keys)
 
+    def key_valid(self, key: str) -> bool:
+        if super().key_valid(key) is True:
+            if key.startswith("fqdn.") and "fqdn" in self._elements.keys():
+                el.Notification(f"Can not add {key} when fqdn is utilized!", type="negative", timeout=5)
+                return False
+            elif key == "fqdn" and any(k.startswith("fqdn.") for k in self._elements.keys()):
+                el.Notification("Can not add fqdn when fqdn.source or fqdn.domain is utilized!", type="negative", timeout=5)
+                return False
+            return True
+        return False
+
 
 class Network(Setting):
     def __init__(self, answer: str) -> None:
