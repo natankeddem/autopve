@@ -1,0 +1,172 @@
+import asyncio
+import io
+import tomllib
+from types import SimpleNamespace
+
+from nicegui import ui
+from nicegui.elements.upload_files import SmallFileUpload
+from nicegui.events import UploadEventArguments
+
+from autopve.content import Content
+from autopve.drawer import Drawer
+from autopve.interfaces.cli import Cli
+from autopve.tabs.history import Answer, AnswerRequest, Playbook, PlaybookRequest
+from autopve.tabs.settings import Disk, Global, NetworkInterfacePinning, PostInstallWebhook
+from tests.conftest import FakeRequest
+
+
+async def test_drawer_file_upload_overwrite_and_sanitization(isolated_env, nicegui_client):
+    tmp_path = isolated_env["tmp_path"]
+    storage = isolated_env["storage"]
+
+    with nicegui_client:
+        drawer = Drawer(None, lambda: None)
+        drawer.build()
+        upload_el = [e for e in nicegui_client.elements.values() if isinstance(e, ui.upload)][0]
+
+        async def trigger_upload(name: str, payload: bytes):
+            ev = UploadEventArguments(sender=upload_el, client=nicegui_client, file=SmallFileUpload(name, "text/plain", payload))
+            for fn in upload_el._upload_handlers:
+                res = fn(ev)
+                if asyncio.iscoroutine(res):
+                    await res
+
+        # Initial upload
+        await trigger_upload("first-boot.sh", b"#!/bin/bash\necho v1\n")
+        assert (tmp_path / "data" / "files" / "first-boot.sh").read_bytes() == b"#!/bin/bash\necho v1\n"
+        assert [r["name"] for r in drawer._files_table.rows] == ["first-boot.sh"]
+
+        # Overwrite existing file without duplicating table rows
+        await trigger_upload("first-boot.sh", b"#!/bin/bash\necho v2\n")
+        assert (tmp_path / "data" / "files" / "first-boot.sh").read_bytes() == b"#!/bin/bash\necho v2\n"
+        assert [r["name"] for r in drawer._files_table.rows] == ["first-boot.sh"]
+
+        # Path-traversal filename stays inside data/files/
+        await trigger_upload("../../escape.sh", b"safe\n")
+        assert (tmp_path / "data" / "files" / "escape.sh").read_bytes() == b"safe\n"
+        assert not (tmp_path / "escape.sh").exists()
+
+        # Stream backwards compatibility in storage.mk_file
+        storage.mk_file("stream.txt", io.BytesIO(b"streamed"))
+        assert (tmp_path / "data" / "files" / "stream.txt").read_bytes() == b"streamed"
+
+
+def test_global_and_disk_key_validation(isolated_env, nicegui_client):
+    storage = isolated_env["storage"]
+    storage.answers["StaticHost"] = {"global": {"fqdn": "pve1.lab.local"}}
+    storage.answers["DhcpHost"] = {"global": {"fqdn.source": "from-dhcp"}}
+    storage.answers["DiskFilter"] = {"disk-setup": {"filter.ID_SERIAL": "NVME*"}}
+
+    with nicegui_client:
+        g_static = Global(answer="StaticHost")
+        assert g_static.key_valid("fqdn.source") is False
+        assert g_static.key_valid("fqdn.domain") is False
+        assert g_static.key_valid("mailto") is True
+
+        g_dhcp = Global(answer="DhcpHost")
+        assert g_dhcp.key_valid("fqdn") is False
+        assert g_dhcp.key_valid("fqdn.domain") is True
+
+        d_default = Disk(answer="Default")
+        assert d_default.key_valid("filter.ID_SERIAL") is False
+        d_filter = Disk(answer="DiskFilter")
+        assert d_filter.key_valid("disk-list") is False
+
+
+async def test_boolean_serialization_and_empty_section_pruning(isolated_env, nicegui_client):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+    storage.answers["BoolAns"] = {"must_contain": ["bool-host"]}
+
+    with nicegui_client:
+        g = Global(answer="BoolAns")
+        g.set_key("reboot-on-error", "false")
+        g.set_key("custom-bool", "true")
+        g.set_key("root-password", "true")  # type: str must stay string
+
+        assert storage.answers["BoolAns"]["global"]["reboot-on-error"] is False
+        assert storage.answers["BoolAns"]["global"]["custom-bool"] is True
+        assert storage.answers["BoolAns"]["global"]["root-password"] == "true"
+
+        # Reload into fresh UI controls renders lowercase bool strings
+        g_reloaded = Global(answer="BoolAns")
+        assert g_reloaded._elements["reboot-on-error"]["control"].value == "false"
+        assert g_reloaded._elements["custom-bool"]["control"].value == "true"
+
+        resp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "bool-host"}}}))
+        text = resp.body.decode()
+        parsed = tomllib.loads(text)
+        assert parsed["global"]["reboot-on-error"] is False
+        assert parsed["global"]["custom-bool"] is True
+        assert parsed["global"]["root-password"] == "true"
+        assert "reboot-on-error = false" in text
+
+        # NIC pinning checkbox reflects enabled=False accurately
+        storage.answers["PinOff"] = {"network.interface-name-pinning": {"enabled": False}}
+        NetworkInterfacePinning(answer="PinOff")
+        checkboxes = [e for e in nicegui_client.elements.values() if isinstance(e, ui.checkbox)]
+        assert checkboxes[-1].value is False
+
+        # Removing last key prunes empty section dict
+        wh = PostInstallWebhook(answer="BoolAns")
+        wh.add_key("url", "http://example/hook")
+        assert "post-installation-webhook" in storage.answers["BoolAns"]
+        wh.remove_key("url")
+        assert "post-installation-webhook" not in storage.answers["BoolAns"]
+
+
+async def test_filter_tabs_refresh_on_tab_change(isolated_env, nicegui_client):
+    storage = isolated_env["storage"]
+
+    with nicegui_client:
+        content = Content()
+
+        # Safe before filter tabs exist
+        await content._tab_changed_answer(SimpleNamespace(value="Contains"))
+
+        storage.answer("Custom1")
+        await content.selected("answer", "Custom1")
+
+        Answer.add_history(AnswerRequest(answer="Default", response="[global]\n", system_info={"dmi": {"system": {"name": "box"}}}))
+        assert content._must_contain.last_update_timestamp == 0
+        assert content._must_not_contain.last_update_timestamp == 0
+
+        await content._tab_changed_answer(SimpleNamespace(value="Contains"))
+        assert content._must_contain.last_update_timestamp == Answer._share.last_timestamp
+        assert content._must_not_contain.last_update_timestamp == 0
+
+        await content._tab_changed_answer(SimpleNamespace(value="Doesn't Contain"))
+        assert content._must_not_contain.last_update_timestamp == Answer._share.last_timestamp
+
+
+async def test_playbook_history_dialog_guards_missing_cli_instance(isolated_env, nicegui_client):
+    with nicegui_client:
+        pb = Playbook(answer=None)
+        listener = [l for l in pb.grid._event_listeners.values() if l.type == "cellClicked"][0]
+
+        async def fire(ev):
+            with nicegui_client:
+                await listener.handler(ev)
+
+        # Missing cli_instance should not crash
+        ev_missing = SimpleNamespace(args={"data": {"system_info": {"k": "v"}, "timestamp": 123456.0}})
+        t1 = asyncio.create_task(fire(ev_missing))
+        await asyncio.sleep(0.05)
+        assert not t1.done(), f"Dialog raised: {t1.exception()}"
+        dialogs = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)]
+        dialogs[-1].submit("exit")
+        await t1
+
+        # Matching cli_instance registers and releases terminal cleanly
+        c = Cli()
+        req = PlaybookRequest(playbook="pb1", cli=c, system_info={"k": "v"})
+        Playbook.add_history(req)
+        ev_found = SimpleNamespace(args={"data": {"system_info": {"k": "v"}, "timestamp": req.timestamp}})
+        t2 = asyncio.create_task(fire(ev_found))
+        await asyncio.sleep(0.05)
+        assert not t2.done(), f"Dialog raised: {t2.exception()}"
+        assert len(c._stdout_terminals) == 1
+        dialogs = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)]
+        dialogs[-1].submit("exit")
+        await t2
+        assert len(c._stdout_terminals) == 0

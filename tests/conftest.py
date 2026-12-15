@@ -1,52 +1,78 @@
-# from nicegui.testing.conftest import *
-from collections.abc import Generator
+import copy
 import os
+import sys
+from pathlib import Path
+from typing import Any, Dict
+
 import pytest
-from nicegui.testing import Screen
-from nicegui.testing.conftest import (
-    capabilities,  # noqa: F401
-    driver,  # noqa: F401
-    remove_all_screenshots,  # noqa: F401
-    reset_globals,  # noqa: F401
-    DOWNLOAD_DIR,
-)
-from selenium import webdriver
+from nicegui import Client, ui
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+DEFAULT_ANSWER: Dict[str, Any] = {
+    "global": {
+        "keyboard": "de",
+        "country": "at",
+        "fqdn": "pveauto.testinstall",
+        "mailto": "mail@no.invalid",
+        "timezone": "Europe/Vienna",
+        "root-password": "123456",
+    },
+    "network": {
+        "source": "from-dhcp",
+    },
+    "disk-setup": {
+        "filesystem": "zfs",
+        "zfs.raid": "raid1",
+        "disk-list": ["sda", "sdb"],
+    },
+}
+
+
+class FakeRequest:
+    """Minimal stand-in for FastAPI Request in unit tests."""
+
+    def __init__(self, payload: Dict[str, Any]) -> None:
+        self._payload = payload
+
+    async def json(self) -> Dict[str, Any]:
+        return self._payload
 
 
 @pytest.fixture
-def chrome_options(chrome_options: webdriver.ChromeOptions) -> webdriver.ChromeOptions:
-    """Configure the Chrome driver options."""
-    chrome_options.add_argument("disable-dev-shm-using")
-    chrome_options.add_argument("no-sandbox")
-    chrome_options.add_argument("headless")
-    # check if we are running on GitHub Actions
-    if "GITHUB_ACTIONS" in os.environ:
-        chrome_options.add_argument("disable-gpu")
-    else:
-        chrome_options.add_argument("--use-gl=angle")
-    chrome_options.add_argument("window-size=1920x1080")
-    chrome_options.add_experimental_option(
-        "prefs",
-        {
-            "download.default_directory": str(DOWNLOAD_DIR),
-            "download.prompt_for_download": False,  # To auto download the file
-            "download.directory_upgrade": True,
-        },
-    )
-    if "CHROME_BINARY_LOCATION" in os.environ:
-        chrome_options.binary_location = os.environ["CHROME_BINARY_LOCATION"]
-    return chrome_options
+def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Isolate working directory, data/logs, and in-memory autopve singletons per test."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data" / "files").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "data" / "playbooks").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "logs").mkdir(parents=True, exist_ok=True)
+    static_src = REPO_ROOT / "static"
+    if static_src.exists() and not (tmp_path / "static").exists():
+        os.symlink(static_src, tmp_path / "static", target_is_directory=True)
+
+    import main
+    from autopve import storage
+    from autopve.tabs import Share, Tab, history
+
+    # Reset in-memory storage and shared history state cleanly for every test.
+    storage.answers.clear()
+    storage.answers["Default"] = copy.deepcopy(DEFAULT_ANSWER)
+    history.histories.clear()
+    Tab._share = Share()
+    history.Answer._share = Tab._share
+    history.Playbook._share = Tab._share
+
+    return {
+        "tmp_path": tmp_path,
+        "main": main,
+        "storage": storage,
+        "history": history,
+    }
 
 
 @pytest.fixture
-def screen(
-    driver: webdriver.Chrome,  # noqa: F811
-    request: pytest.FixtureRequest,
-    caplog: pytest.LogCaptureFixture,
-) -> Generator[Screen, None, None]:
-    """Create a new Screen instance."""
-    screen_ = Screen(driver, caplog)
-    yield screen_
-    if screen_.is_open:
-        screen_.shot(request.node.name)
-    screen_.stop_server()
+def nicegui_client(isolated_env):
+    """Provide a fresh NiceGUI Client; enter `with nicegui_client:` inside tests."""
+    return Client(page=ui.page("/"), request=None)

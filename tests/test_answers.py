@@ -1,0 +1,127 @@
+import tomllib
+import httpx
+
+from tests.conftest import FakeRequest
+
+
+async def test_default_answer_is_valid_toml(isolated_env):
+    main = isolated_env["main"]
+    resp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "default-node"}}}))
+    assert resp.status_code == 200
+    parsed = tomllib.loads(resp.body.decode())
+    assert parsed["global"]["fqdn"] == "pveauto.testinstall"
+    assert parsed["network"]["source"] == "from-dhcp"
+    assert parsed["disk-setup"]["filesystem"] == "zfs"
+    assert parsed["disk-setup"]["disk-list"] == ["sda", "sdb"]
+
+
+async def test_must_contain_and_must_not_contain(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+    storage.answers["Matched"] = {
+        "must_contain": ["aa:bb:cc:dd:ee:ff"],
+        "must_not_contain": ["BLOCKED"],
+        "global": {"fqdn": "matched.local"},
+    }
+
+    resp_match = await main.post_answer(
+        FakeRequest({"dmi": {"system": {"name": "node1"}}, "network-interfaces": [{"mac": "aa:bb:cc:dd:ee:ff"}]})
+    )
+    assert tomllib.loads(resp_match.body.decode())["global"]["fqdn"] == "matched.local"
+
+    resp_blocked = await main.post_answer(
+        FakeRequest({"dmi": {"system": {"name": "BLOCKED"}}, "network-interfaces": [{"mac": "aa:bb:cc:dd:ee:ff"}]})
+    )
+    assert tomllib.loads(resp_blocked.body.decode())["global"]["fqdn"] == "pveauto.testinstall"
+
+
+async def test_fqdn_inheritance_default_fqdn_to_child_dhcp(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+    storage.answers["ChildDHCP"] = {
+        "must_contain": ["dhcp-node"],
+        "global": {"fqdn.source": "from-dhcp", "fqdn.domain": "lab.local"},
+    }
+
+    resp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "dhcp-node"}}}))
+    parsed = tomllib.loads(resp.body.decode())
+    assert parsed["global"]["fqdn"] == {"source": "from-dhcp", "domain": "lab.local"}
+
+
+async def test_fqdn_inheritance_default_dhcp_to_child_static(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+    storage.answers["Default"]["global"].pop("fqdn", None)
+    storage.answers["Default"]["global"]["fqdn.source"] = "from-dhcp"
+    storage.answers["Default"]["global"]["fqdn.domain"] = "default.local"
+    storage.answers["ChildStatic"] = {
+        "must_contain": ["static-node"],
+        "global": {"fqdn": "pve1.static.local"},
+    }
+
+    resp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "static-node"}}}))
+    parsed = tomllib.loads(resp.body.decode())
+    assert parsed["global"]["fqdn"] == "pve1.static.local"
+
+
+async def test_disk_filter_and_filesystem_switch_inheritance(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    # Default(zfs, zfs.raid, disk-list) -> Child(ext4, filter.ID_SERIAL)
+    storage.answers["ChildExt4"] = {
+        "must_contain": ["ext4-node"],
+        "disk-setup": {"filesystem": "ext4", "filter.ID_SERIAL": "NVME-01"},
+    }
+    r1 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "ext4-node"}}}))
+    ds1 = tomllib.loads(r1.body.decode())["disk-setup"]
+    assert ds1 == {"filesystem": "ext4", "filter": {"ID_SERIAL": "NVME-01"}}
+
+    # Default(ext4, lvm.hdsize, filter) -> Child(btrfs, btrfs.raid, disk-list)
+    storage.answers["Default"]["disk-setup"] = {"filesystem": "ext4", "lvm.hdsize": 100, "filter.ID_SERIAL": "DEF"}
+    storage.answers["ChildBtrfs"] = {
+        "must_contain": ["btrfs-node"],
+        "disk-setup": {"filesystem": "btrfs", "btrfs.raid": "raid1", "disk-list": ["nvme0n1", "nvme1n1"]},
+    }
+    r2 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "btrfs-node"}}}))
+    ds2 = tomllib.loads(r2.body.decode())["disk-setup"]
+    assert ds2 == {"filesystem": "btrfs", "btrfs": {"raid": "raid1"}, "disk-list": ["nvme0n1", "nvme1n1"]}
+
+    # Default(btrfs, btrfs.raid) -> Child(zfs, zfs.raid)
+    storage.answers["Default"]["disk-setup"] = {"filesystem": "btrfs", "btrfs.raid": "raid0", "disk-list": ["sda"]}
+    storage.answers["ChildZfs"] = {
+        "must_contain": ["zfs-node"],
+        "disk-setup": {"filesystem": "zfs", "zfs.raid": "raid1"},
+    }
+    r3 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "zfs-node"}}}))
+    ds3 = tomllib.loads(r3.body.decode())["disk-setup"]
+    assert ds3 == {"filesystem": "zfs", "zfs": {"raid": "raid1"}, "disk-list": ["sda"]}
+
+
+async def test_empty_sections_stripped_from_answer(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+    storage.answers["Default"]["post-installation-webhook"] = {}
+    storage.answers["Default"]["first-boot"] = {}
+    storage.answers["Default"]["network.interface-name-pinning"] = {}
+    storage.answers["Default"]["network.interface-name-pinning.mapping"] = {}
+
+    resp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "clean-node"}}}))
+    body = resp.body.decode()
+    assert "[post-installation-webhook]" not in body
+    assert "[first-boot]" not in body
+    assert "[network.interface-name-pinning]" not in body
+    assert "[network.interface-name-pinning.mapping]" not in body
+    parsed = tomllib.loads(body)
+    assert set(parsed.keys()) == {"global", "network", "disk-setup"}
+
+
+async def test_answer_endpoint_over_asgi_http(isolated_env):
+    from nicegui import app
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r = await client.post("/answer", json={"dmi": {"system": {"name": "asgi-node"}}})
+        assert r.status_code == 200
+        parsed = tomllib.loads(r.text)
+        assert parsed["global"]["fqdn"] == "pveauto.testinstall"
