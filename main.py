@@ -30,6 +30,10 @@ from fastapi import Request
 from fastapi.responses import PlainTextResponse
 from nicegui import app, Client, ui  # type: ignore
 
+if os.path.isdir("static"):
+    app.add_static_files("/static", "static")
+app.add_static_files("/files", "data/files")
+
 
 @ui.page("/", response_timeout=30)
 # async def page(client: Client) -> None:
@@ -48,9 +52,7 @@ def page() -> None:
     from autopve.content import Content
 
     ui.add_head_html('<link href="static/xterm.css" rel="stylesheet">')
-    app.add_static_files("/static", "static")
     el.load_element_css()
-    app.add_static_files("/files", "data/files")
     ui.colors(
         primary=el.orange,
         secondary=el.orange,

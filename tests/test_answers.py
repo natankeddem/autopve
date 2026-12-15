@@ -148,6 +148,36 @@ async def test_answer_endpoint_over_asgi_http(isolated_env):
         assert parsed["global"]["fqdn"] == "pveauto.testinstall"
 
 
+async def test_static_and_files_routes_mounted_once_at_startup(isolated_env, nicegui_client):
+    from nicegui import app
+
+    main = isolated_env["main"]
+    tmp_path = isolated_env["tmp_path"]
+    (tmp_path / "data" / "files" / "first-boot.sh").write_text("#!/bin/bash\necho ready\n")
+
+    files_routes_before = [r for r in app.routes if getattr(r, "path", None) == "/files/{path:path}"]
+    static_routes_before = [r for r in app.routes if getattr(r, "path", None) == "/static/{path:path}"]
+    assert len(files_routes_before) == 1
+    assert len(static_routes_before) == 1
+
+    # /files/* must be accessible before any user visits "/"
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r = await client.get("/files/first-boot.sh")
+        assert r.status_code == 200
+        assert "echo ready" in r.text
+
+    # Rendering "/" repeatedly must not register duplicate static/files routes
+    with nicegui_client:
+        main.page()
+        main.page()
+
+    files_routes_after = [r for r in app.routes if getattr(r, "path", None) == "/files/{path:path}"]
+    static_routes_after = [r for r in app.routes if getattr(r, "path", None) == "/static/{path:path}"]
+    assert len(files_routes_after) == 1
+    assert len(static_routes_after) == 1
+
+
 async def test_root_password_and_hashed_mutual_exclusion(isolated_env):
     main = isolated_env["main"]
     storage = isolated_env["storage"]
