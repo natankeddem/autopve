@@ -162,7 +162,9 @@ async def post_answer(request: Request) -> PlainTextResponse:
                 child_disk = child_nested["disk-setup"]
                 for section in (default_disk, child_disk):
                     if "disk_list" in section:
-                        if "disk-list" not in section:
+                        if "disk-list" not in section or (
+                            not storage.has_value(section.get("disk-list")) and storage.has_value(section["disk_list"])
+                        ):
                             section["disk-list"] = section["disk_list"]
                         del section["disk_list"]
                 child_has_filter = storage.has_value(child_disk.get("filter"))

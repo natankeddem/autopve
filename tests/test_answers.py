@@ -980,3 +980,19 @@ async def test_nested_answer_preserves_nonempty_values_over_empty_dotted_sibling
     assert storage.nested_answer({"network": {"bond": {"mode": "802.3ad"}}, "network.bond": {"mode": ""}}) == {
         "network": {"bond": {"mode": "802.3ad"}}
     }
+
+
+async def test_legacy_disk_list_preserved_when_disk_list_key_is_blank(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    storage.answers["Default"]["disk-setup"] = {
+        "filesystem": "zfs",
+        "zfs.raid": "raid1",
+        "disk-list": "",
+        "disk_list": ["sda", "sdb"],
+    }
+    resp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "legacy-disk-node"}}}))
+    parsed = tomllib.loads(resp.body.decode())
+    assert parsed["disk-setup"]["disk-list"] == ["sda", "sdb"]
+    assert "disk_list" not in parsed["disk-setup"]

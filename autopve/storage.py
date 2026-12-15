@@ -294,7 +294,7 @@ def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(disk, dict):
         # Migrate the old snake_case key and keep only one disk selector.
         if "disk_list" in disk:
-            if "disk-list" not in disk:
+            if "disk-list" not in disk or (not has_value(disk.get("disk-list")) and has_value(disk["disk_list"])):
                 disk["disk-list"] = disk["disk_list"]
             del disk["disk_list"]
 
