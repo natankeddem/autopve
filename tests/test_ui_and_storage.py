@@ -213,11 +213,21 @@ async def test_boolean_serialization_and_empty_section_pruning(isolated_env, nic
         checkboxes = [e for e in nicegui_client.elements.values() if isinstance(e, ui.checkbox)]
         assert checkboxes[-1].value is True
 
-        # Setting.set_key uses coerce_bool for typed bool keys
+        # Setting.set_key uses coerce_bool for typed bool keys and handles edge-case inputs safely
         g.set_key("reboot-on-error", "yes")
         assert storage.answers["BoolAns"]["global"]["reboot-on-error"] is True
         g.set_key("reboot-on-error", "0")
         assert storage.answers["BoolAns"]["global"]["reboot-on-error"] is False
+        g.set_key("reboot-on-error", "")
+        assert storage.answers["BoolAns"]["global"]["reboot-on-error"] is False
+        g.set_key("fqdn", "   ")
+        assert storage.answers["BoolAns"]["global"]["fqdn"] == "   "
+        g.set_key("fqdn", "²")
+        assert storage.answers["BoolAns"]["global"]["fqdn"] == "²"
+        g.set_key("fqdn", None)
+        assert storage.answers["BoolAns"]["global"]["fqdn"] == ""
+        g.set_key("custom-int", "42")
+        assert storage.answers["BoolAns"]["global"]["custom-int"] == 42
 
         # Opening a settings tab must NOT destructively strip saved fields in storage.answers
         storage.answers["DhcpSavedStatic"] = {

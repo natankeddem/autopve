@@ -139,30 +139,39 @@ class Setting(Tab):
             if len(answer_data[self.type]) == 0:
                 del answer_data[self.type]
 
-    def set_key(self, key: str, value: str):
+    def set_key(self, key: str, value: Optional[str]):
+        if value is None:
+            value = ""
+        stripped = value.strip()
         v: Any = ""
         if len(value) > 0:
             if key in self.keys and "type" in self.keys[key]:
-                if self.keys[key]["type"] == "list" and len(value) > 2 and value.strip()[0] == "[" and value.strip()[-1] == "]":
-                    l = value.strip()[1:-1].replace('"', "").replace("'", "").split(",")
-                    v = [v.strip() for v in l]
-                elif self.keys[key]["type"] == "int":
-                    v = int(value)
-                elif self.keys[key]["type"] == "bool":
+                key_type = self.keys[key]["type"]
+                if key_type == "list" and len(stripped) > 2 and stripped[0] == "[" and stripped[-1] == "]":
+                    l = stripped[1:-1].replace('"', "").replace("'", "").split(",")
+                    v = [item.strip() for item in l]
+                elif key_type == "int":
+                    try:
+                        v = int(stripped)
+                    except ValueError:
+                        v = value
+                elif key_type == "bool":
                     coerced = storage.coerce_bool(value)
                     v = coerced if isinstance(coerced, bool) else False
                 else:
                     v = value
             else:
-                if len(value) > 2 and value.strip()[0] == "[" and value.strip()[-1] == "]":
-                    l = value.strip()[1:-1].replace('"', "").replace("'", "").split(",")
-                    v = [v.strip() for v in l]
-                elif value.isnumeric():
+                if len(stripped) > 2 and stripped[0] == "[" and stripped[-1] == "]":
+                    l = stripped[1:-1].replace('"', "").replace("'", "").split(",")
+                    v = [item.strip() for item in l]
+                elif value.isascii() and value.isdigit():
                     v = int(value)
-                elif value.strip().lower() in ("true", "false"):
-                    v = value.strip().lower() == "true"
+                elif stripped.lower() in ("true", "false"):
+                    v = stripped.lower() == "true"
                 else:
                     v = value
+        elif key in self.keys and self.keys[key].get("type") == "bool":
+            v = False
         if self.type not in storage.answer(self.answer):
             storage.answer(self.answer)[self.type] = {}
         storage.answer(self.answer)[self.type][key] = v
