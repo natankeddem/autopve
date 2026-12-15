@@ -148,9 +148,14 @@ def files():
 
 
 def mk_file(name: str, data):
-    path = f"data/files/{name}"
-    if not os.path.exists(path):
-        with open(path, "wb") as dest:
+    safe_name = os.path.basename(name)
+    if not safe_name:
+        return
+    path = os.path.join("data", "files", safe_name)
+    with open(path, "wb") as dest:
+        if isinstance(data, (bytes, bytearray)):
+            dest.write(data)
+        else:
             shutil.copyfileobj(data, dest)
 
 
