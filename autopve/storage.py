@@ -346,7 +346,7 @@ def mk_playbook(name: str) -> bool:
     if not name:
         return False
     path = f"data/playbooks/{name}"
-    if os.path.exists(path):
+    if os.path.lexists(path):
         return os.path.isdir(path)
     os.makedirs(path)
     open(f"{path}/playbook.yaml", "x").close()
@@ -368,7 +368,7 @@ def rm_playbook(name: str) -> bool:
     return False
 
 
-def cp_playbook(src_name: str, dest_name: str) -> bool:
+def cp_playbook(src_name: str, dest_name: str, overwrite: bool = False) -> bool:
     src_name = safe_name(src_name)
     dest_name = safe_name(dest_name)
     if not src_name or not dest_name or src_name == dest_name:
@@ -376,9 +376,10 @@ def cp_playbook(src_name: str, dest_name: str) -> bool:
     src_path = f"data/playbooks/{src_name}"
     dest_path = f"data/playbooks/{dest_name}"
     if os.path.isdir(src_path):
-        if os.path.exists(dest_path) and not os.path.isdir(dest_path):
-            return False
-        rm_playbook(dest_name)
+        if os.path.lexists(dest_path):
+            if not overwrite or not os.path.isdir(dest_path) or os.path.islink(dest_path):
+                return False
+            rm_playbook(dest_name)
         shutil.copytree(src_path, dest_path)
         return True
     return False

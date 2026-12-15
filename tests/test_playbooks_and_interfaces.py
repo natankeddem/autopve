@@ -111,11 +111,24 @@ async def test_playbook_path_traversal_and_directory_filtering(isolated_env):
     assert storage.set_playbook("demo", "../../files/precious.txt", "overwrite") is False
     assert (tmp_path / "data" / "files" / "precious.txt").read_text() == "keep"
 
-    # Valid copy and remove succeed
+    # Valid copy succeeds; overwriting an existing playbook is refused by default
     assert storage.cp_playbook("demo", "demo2") is True
     assert set(storage.playbooks()) == {"demo", "demo2"}
+    assert storage.set_playbook("demo2", "playbook.yaml", "---\n# keep\n") is True
+    assert storage.cp_playbook("demo", "demo2") is False
+    assert storage.get_playbook("demo2", "playbook.yaml") == "---\n# keep\n"
+    assert storage.cp_playbook("demo", "demo2", overwrite=True) is True
+    assert storage.get_playbook("demo2", "playbook.yaml") == "---\n"
     assert storage.rm_playbook("demo2") is True
     assert storage.playbooks() == ["demo"]
+
+    # Broken symlink in data/playbooks does not crash mk_playbook or cp_playbook
+    broken_link = tmp_path / "data" / "playbooks" / "broken"
+    os.symlink(tmp_path / "does-not-exist", broken_link)
+    assert storage.mk_playbook("broken") is False
+    assert storage.cp_playbook("demo", "broken") is False
+    assert storage.cp_playbook("demo", "broken", overwrite=True) is False
+    broken_link.unlink()
 
     # POST /playbook/.. and stray file both return 404
     r_dotdot = await main.post_playbook(FakeRequest({}), "..")

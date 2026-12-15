@@ -244,16 +244,26 @@ class Drawer(object):
         with ui.dialog() as playbook_dialog, el.Card():
             with el.DBody(height="fit", width="[320px]"):
                 with el.WColumn():
-                    all_playbooks = copy.copy(storage.playbooks())
+                    existing_playbooks = storage.playbooks()
+                    all_playbooks = list(existing_playbooks)
+                    for pb in existing_playbooks:
+                        spaceless_pb = pb.replace(" ", "")
+                        if spaceless_pb not in all_playbooks:
+                            all_playbooks.append(spaceless_pb)
+                    if name != "" and cp is False:
+                        if name in all_playbooks:
+                            all_playbooks.remove(name)
+                        spaceless_name = name.replace(" ", "")
+                        if spaceless_name in all_playbooks:
+                            all_playbooks.remove(spaceless_name)
 
                     def playbook_check(value: str) -> Optional[bool]:
                         stripped = value.strip()
                         spaceless = value.replace(" ", "")
                         if len(spaceless) == 0 or not storage.safe_name(stripped):
                             return False
-                        for invalid_value in all_playbooks:
-                            if invalid_value == spaceless:
-                                return False
+                        if stripped in all_playbooks or spaceless in all_playbooks:
+                            return False
                         return None
 
                     def enter_submit(e: KeyEventArguments) -> None:

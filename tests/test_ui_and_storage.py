@@ -296,3 +296,48 @@ async def test_playbook_history_dialog_guards_missing_cli_instance(isolated_env,
         dialogs[-1].submit("exit")
         await t2
         assert len(c._stdout_terminals) == 0
+
+
+async def test_playbook_dialog_blocks_whitespace_collision_overwrite(isolated_env, nicegui_client):
+    from autopve import elements as el
+
+    storage = isolated_env["storage"]
+    storage.mk_playbook("my pb")
+    storage.set_playbook("my pb", "playbook.yaml", "ORIGINAL")
+    storage.mk_playbook("other")
+    storage.set_playbook("other", "playbook.yaml", "OTHER")
+
+    with nicegui_client:
+        drawer = Drawer(None, lambda: None)
+        drawer.build()
+
+        async def open_dialog(name: str, cp: bool):
+            with nicegui_client:
+                await drawer._display_playbook_dialog(name=name, cp=cp)
+
+        # Renaming "other" to " my pb " or "mypb" must fail validation
+        t_rename = asyncio.create_task(open_dialog("other", cp=False))
+        await asyncio.sleep(0.05)
+        pb_input = [e for e in nicegui_client.elements.values() if isinstance(e, el.VInput)][-1]
+        dialog = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)][-1]
+        for candidate in (" my pb ", "my pb", "mypb", " mypb "):
+            pb_input.value = candidate
+            assert all(v(pb_input.value) for v in pb_input.validation.values()) is False
+        pb_input.value = "other-renamed"
+        assert all(v(pb_input.value) for v in pb_input.validation.values()) is True
+        dialog.close()
+        await t_rename
+        assert storage.get_playbook("my pb", "playbook.yaml") == "ORIGINAL"
+
+        # Copying "my pb" must reject "my pb", " my pb ", and "mypb"
+        t_copy = asyncio.create_task(open_dialog("my pb", cp=True))
+        await asyncio.sleep(0.05)
+        pb_input = [e for e in nicegui_client.elements.values() if isinstance(e, el.VInput)][-1]
+        dialog = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)][-1]
+        for candidate in ("my pb", " my pb ", "mypb"):
+            pb_input.value = candidate
+            assert all(v(pb_input.value) for v in pb_input.validation.values()) is False
+        pb_input.value = "my pb copy"
+        assert all(v(pb_input.value) for v in pb_input.validation.values()) is True
+        dialog.close()
+        await t_copy
