@@ -75,11 +75,13 @@ async def post_answer(request: Request) -> PlainTextResponse:
     from autopve.tabs import history
 
     def response(answer: str, system_info: Dict[str, Any], data: Dict[str, Any]):
-        storage.normalize_answer(data)
         # Autopve-internal matching keys never belong in the Proxmox answer.
         data.pop("must_contain", None)
         data.pop("must_not_contain", None)
-        toml_fixed = tomlkit.dumps(storage.nested_answer(data))
+        storage.normalize_answer(data)
+        nested = storage.nested_answer(data)
+        storage.normalize_answer(nested)
+        toml_fixed = tomlkit.dumps(storage.nested_answer(nested))
         r = history.AnswerRequest(answer=answer, response=toml_fixed, system_info=system_info)
         history.Answer.add_history(r)
         history.update_grids()
@@ -145,6 +147,11 @@ async def post_answer(request: Request) -> PlainTextResponse:
                     default_global.pop("root-password", None)
                 elif "root-password-hashed" in child_global and storage.has_value(default_global.get("root-password")):
                     child_global.pop("root-password-hashed", None)
+            if isinstance(merged.get("network"), dict) and isinstance(child_nested.get("network"), dict):
+                default_net = merged["network"]
+                child_net = child_nested["network"]
+                if "source" in child_net and not storage.has_value(child_net.get("source")) and storage.has_value(default_net.get("source")):
+                    child_net.pop("source", None)
             if isinstance(merged.get("disk-setup"), dict) and isinstance(child_nested.get("disk-setup"), dict):
                 default_disk = merged["disk-setup"]
                 child_disk = child_nested["disk-setup"]
@@ -165,13 +172,16 @@ async def post_answer(request: Request) -> PlainTextResponse:
                 elif "disk-list" in child_disk and storage.has_value(default_disk.get("filter")):
                     child_disk.pop("disk-list", None)
                 new_fs = child_disk.get("filesystem")
-                if new_fs and new_fs != default_disk.get("filesystem"):
-                    if new_fs != "zfs":
-                        default_disk.pop("zfs", None)
-                    if new_fs != "btrfs":
-                        default_disk.pop("btrfs", None)
-                    if new_fs not in ("ext4", "xfs"):
-                        default_disk.pop("lvm", None)
+                if isinstance(new_fs, str) and new_fs.strip():
+                    if new_fs != default_disk.get("filesystem"):
+                        if new_fs != "zfs":
+                            default_disk.pop("zfs", None)
+                        if new_fs != "btrfs":
+                            default_disk.pop("btrfs", None)
+                        if new_fs not in ("ext4", "xfs"):
+                            default_disk.pop("lvm", None)
+                elif "filesystem" in child_disk and storage.has_value(default_disk.get("filesystem")):
+                    child_disk.pop("filesystem", None)
             storage.merge_nested(merged, child_nested, override_tables=True)
             return response(answer, system_info, merged)
     return response("Default", system_info, default_data)

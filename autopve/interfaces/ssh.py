@@ -1,5 +1,6 @@
 from typing import Dict, Optional, Union
 import os
+import shlex
 from pathlib import Path
 from autopve.interfaces import cli
 
@@ -19,10 +20,18 @@ def get_hosts(path: str = "data"):
 
 
 async def get_public_key(path: str = "data") -> str:
-    path = Path(path).resolve()
-    if "id_rsa.pub" not in os.listdir(path) or "id_rsa" not in os.listdir(path):
-        await cli.Cli().shell(f"""ssh-keygen -t rsa -N "" -f {path}/id_rsa""")
-    with open(f"{path}/id_rsa.pub", "r", encoding="utf-8") as reader:
+    resolved = Path(path).resolve()
+    priv_key = resolved / "id_rsa"
+    pub_key = resolved / "id_rsa.pub"
+    if not priv_key.exists():
+        if pub_key.exists():
+            pub_key.unlink()
+        await cli.Cli().execute(f'ssh-keygen -t rsa -N "" -f {shlex.quote(str(priv_key))}')
+    elif not pub_key.exists():
+        res = await cli.Cli().execute(f"ssh-keygen -y -f {shlex.quote(str(priv_key))}")
+        if res.return_code == 0 and res.stdout:
+            pub_key.write_text(res.stdout, encoding="utf-8")
+    with open(pub_key, "r", encoding="utf-8") as reader:
         return reader.read()
 
 

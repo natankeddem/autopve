@@ -656,3 +656,60 @@ async def test_inheritance_nested_empty_values_and_mixed_dotted_overrides(isolat
         assert ds["filter"] == {"ID_SERIAL": "NVME*"}
         assert ds["filter-match"] == "all"
         assert "disk-list" not in ds
+
+
+async def test_default_fallback_normalizes_dotted_keys_and_blank_overrides(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    # 1. Whitespace-only root-password-hashed does not erase valid root-password
+    pw_data = {"global": {"root-password": "secret", "root-password-hashed": "   "}}
+    storage.normalize_answer(pw_data)
+    assert pw_data["global"] == {"root-password": "secret"}
+
+    # 2. Empty dotted siblings do not clobber valid scalars in either key order
+    assert storage.nested_answer({"global": {"fqdn": "pve.local"}, "global.fqdn.source": ""}) == {
+        "global": {"fqdn": "pve.local"}
+    }
+    assert storage.nested_answer({"global.fqdn.source": "", "global": {"fqdn": "pve.local"}}) == {
+        "global": {"fqdn": "pve.local"}
+    }
+    # False and 0 remain valid non-empty table values and are never dropped
+    assert storage.nested_answer({"network": {"interface-name-pinning": {"enabled": False}}}) == {
+        "network": {"interface-name-pinning": {"enabled": False}}
+    }
+
+    # 3. Default fallback path normalizes top-level dotted keys just like child inheritance
+    storage.answers["Default"] = {
+        "global": {"fqdn": "pve.local", "root-password": "plain"},
+        "global.reboot-on-error": "false",
+        "global.root-password-hashed": "$6$hash",
+        "global.fqdn.source": "",
+        "disk-setup.filesystem": "ext4",
+        "disk-setup.zfs.raid": "raid1",
+        "disk-setup.disk_list": ["sda"],
+    }
+    resp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "fallback"}}}))
+    parsed = tomllib.loads(resp.body.decode())
+    assert parsed["global"]["fqdn"] == "pve.local"
+    assert parsed["global"]["reboot-on-error"] is False
+    assert parsed["global"]["root-password-hashed"] == "$6$hash"
+    assert "root-password" not in parsed["global"]
+    assert parsed["disk-setup"] == {"filesystem": "ext4", "disk-list": ["sda"]}
+
+    # 4. Blank child filesystem or network.source preserves Default values
+    storage.answers["Default"] = {
+        "global": {"fqdn": "pve.local", "root-password": "secret"},
+        "network": {"source": "from-dhcp"},
+        "disk-setup": {"filesystem": "zfs", "zfs.raid": "raid1", "disk-list": ["sda"]},
+    }
+    storage.answers["BlankOverrides"] = {
+        "must_contain": ["blank-overrides"],
+        "network": {"source": ""},
+        "disk-setup": {"filesystem": "   "},
+    }
+    r_blank = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "blank-overrides"}}}))
+    parsed_blank = tomllib.loads(r_blank.body.decode())
+    assert parsed_blank["network"]["source"] == "from-dhcp"
+    assert parsed_blank["disk-setup"]["filesystem"] == "zfs"
+    assert parsed_blank["disk-setup"]["zfs"] == {"raid": "raid1"}

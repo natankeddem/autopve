@@ -24,7 +24,7 @@ def parse_requirements(text):
         reqs = yaml.safe_load(text)
     except yaml.YAMLError:
         return None, "Invalid YAML in requirements.yaml"
-    if not isinstance(reqs, dict) or ("roles" not in reqs and "collections" not in reqs):
+    if not isinstance(reqs, dict) or (not reqs.get("roles") and not reqs.get("collections")):
         return None, "No roles or collections found in requirements.yaml"
     return reqs, None
 
@@ -177,11 +177,13 @@ class Content:
                             el.Notification(err, type="negative")
                             return
                         req_file = shlex.quote(f"{root_path}/requirements.yaml")
-                        if "roles" in reqs:
+                        if reqs.get("roles"):
                             roles_dir = shlex.quote(f"{root_path}/roles")
                             cmd = f"ansible-galaxy role install -r {req_file} -p {roles_dir}"
-                            await c.execute(cmd)
-                        if "collections" in reqs:
+                            res = await c.execute(cmd)
+                            if getattr(res, "terminated", False):
+                                return
+                        if reqs.get("collections"):
                             collections_dir = shlex.quote(f"{root_path}/collections")
                             cmd = f"ansible-galaxy collection install -r {req_file} -p {collections_dir}"
                             await c.execute(cmd)

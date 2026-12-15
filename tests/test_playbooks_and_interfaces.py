@@ -299,6 +299,8 @@ async def test_playbook_requirements_apply_quotes_spaces_and_validates_yaml(isol
     assert parse_requirements(None)[0] is None
     assert parse_requirements("")[0] is None
     assert parse_requirements("123")[0] is None
+    assert parse_requirements("roles:\n")[0] is None
+    assert parse_requirements("roles: []\ncollections: []\n")[0] is None
     assert parse_requirements("roles: [unterminated")[1] == "Invalid YAML in requirements.yaml"
     assert parse_requirements("roles:\n  - name: demo\n")[1] is None
 
@@ -379,3 +381,44 @@ async def test_playbook_requirements_apply_quotes_spaces_and_validates_yaml(isol
         "-p",
         f"data/playbooks/{pb_name}/collections",
     ]
+
+
+async def test_ssh_get_public_key_handles_spaces_and_missing_pub(tmp_path):
+    if not shutil.which("ssh-keygen"):
+        pytest.skip("ssh-keygen not installed")
+    from autopve.interfaces.ssh import get_public_key
+
+    spaced_dir = tmp_path / "dir with spaces"
+    spaced_dir.mkdir()
+    pub1 = await get_public_key(str(spaced_dir))
+    assert pub1.startswith("ssh-rsa ")
+
+    # Removing id_rsa.pub while id_rsa still exists regenerates .pub without hanging
+    (spaced_dir / "id_rsa.pub").unlink()
+    pub2 = await get_public_key(str(spaced_dir))
+    assert pub2.split()[:2] == pub1.split()[:2]
+
+
+def test_rm_playbook_and_mk_file_handle_symlinks_safely(isolated_env):
+    storage = isolated_env["storage"]
+    tmp_path = isolated_env["tmp_path"]
+
+    # mk_file refuses to write through symlinks in data/files
+    outside_target = tmp_path / "outside.txt"
+    os.symlink(outside_target, tmp_path / "data" / "files" / "sym.txt")
+    assert storage.mk_file("sym.txt", b"blocked") is False
+    assert not outside_target.exists()
+
+    # rm_playbook unlinks a symlinked directory instead of silently failing
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    (outside_dir / "keep.txt").write_text("safe")
+    pb_link = tmp_path / "data" / "playbooks" / "linked_pb"
+    os.symlink(outside_dir, pb_link)
+    assert storage.rm_playbook("linked_pb") is True
+    assert not pb_link.exists() and not pb_link.is_symlink()
+    assert (outside_dir / "keep.txt").read_text() == "safe"
+
+    # set_playbook refuses non-string values
+    storage.mk_playbook("valid_pb")
+    assert storage.set_playbook("valid_pb", "playbook.yaml", None) is False

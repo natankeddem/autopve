@@ -126,7 +126,7 @@ def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
 
         # Either root-password or root-password-hashed may be set, never both.
         if "root-password" in global_data and "root-password-hashed" in global_data:
-            if global_data["root-password-hashed"]:
+            if has_value(global_data["root-password-hashed"]):
                 del global_data["root-password"]
             else:
                 del global_data["root-password-hashed"]
@@ -206,14 +206,34 @@ _LITERAL_KEY_PATHS = {
 }
 
 
+def _is_nonempty_value(value: Any) -> bool:
+    """Return True when a value is meaningful for TOML (keeps False and 0)."""
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, (int, float)):
+        return True
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(_is_nonempty_value(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_is_nonempty_value(item) for item in value)
+    return bool(value)
+
+
 def merge_nested(target: Dict[str, Any], incoming: Dict[str, Any], *, override_tables: bool = False) -> None:
     for key, value in incoming.items():
         existing = target.get(key)
         if isinstance(existing, dict) and isinstance(value, dict):
             merge_nested(existing, value, override_tables=override_tables)
         elif isinstance(existing, dict) and not isinstance(value, dict) and not override_tables:
-            # Preserve more specific nested table over a plain scalar.
-            continue
+            # Preserve a non-empty nested table over a plain scalar, but let a
+            # non-empty scalar replace an all-empty placeholder table.
+            if _is_nonempty_value(existing) or not _is_nonempty_value(value):
+                continue
+            target[key] = value
         else:
             target[key] = value
 
@@ -276,15 +296,20 @@ def _nested_answer(data: Dict[str, Any], path: tuple[str, ...] = ()) -> Dict[str
         for part in parts[:-1]:
             child = target.get(part)
             if not isinstance(child, dict):
+                if child is not None and _is_nonempty_value(child) and not _is_nonempty_value(value):
+                    # Do not clobber a non-empty scalar with an empty dotted sibling.
+                    return
                 child = {}
                 target[part] = child
             target = child
         leaf = parts[-1]
         existing = target.get(leaf)
         if isinstance(existing, dict) and not isinstance(value, dict):
-            # A table already exists from a more specific dotted key.
-            return
-        if isinstance(existing, dict) and isinstance(value, dict):
+            # A non-empty table already exists from a more specific dotted key.
+            if _is_nonempty_value(existing) or not _is_nonempty_value(value):
+                return
+            target[leaf] = value
+        elif isinstance(existing, dict) and isinstance(value, dict):
             _merge_nested(existing, value)
         else:
             target[leaf] = value
@@ -351,7 +376,7 @@ def get_playbook(name: str, file: str):
 def set_playbook(name: str, file: str, data: str) -> bool:
     name = safe_name(name)
     file = safe_name(file)
-    if not name or not file:
+    if not name or not file or not isinstance(data, str):
         return False
     path = f"data/playbooks/{name}/{file}"
     if not os.path.isdir(f"data/playbooks/{name}"):
@@ -439,6 +464,9 @@ def rm_playbook(name: str) -> bool:
     if not name:
         return False
     path = f"data/playbooks/{name}"
+    if os.path.islink(path):
+        os.unlink(path)
+        return True
     if os.path.isdir(path):
         shutil.rmtree(path, ignore_errors=True)
         return True
@@ -487,7 +515,7 @@ def mk_file(name: str, data) -> bool:
         return False
     os.makedirs(os.path.join("data", "files"), exist_ok=True)
     path = os.path.join("data", "files", safe_name)
-    if os.path.isdir(path):
+    if os.path.isdir(path) or os.path.islink(path):
         return False
     with open(path, "wb") as dest:
         if isinstance(data, (bytes, bytearray, memoryview)):
