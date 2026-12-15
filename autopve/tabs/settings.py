@@ -58,17 +58,18 @@ class Setting(Tab):
         if self.type is not None and self.type in items:
             for key, value in items[self.type].items():
                 if isinstance(value, list):
-                    self.add_key(key, "[" + ",".join(str(v) for v in value) + "]")
+                    self.add_key(key, "[" + ",".join(str(v) for v in value) + "]", validate=False)
                 elif isinstance(value, bool):
-                    self.add_key(key, str(value).lower())
+                    self.add_key(key, str(value).lower(), validate=False)
                 elif key in self.keys and self.keys[key].get("type") == "bool":
                     coerced = storage.coerce_bool(value)
-                    self.add_key(key, str(coerced).lower() if isinstance(coerced, bool) else str(value))
+                    self.add_key(key, str(coerced).lower() if isinstance(coerced, bool) else str(value), validate=False)
                 else:
-                    self.add_key(key, str(value))
+                    self.add_key(key, str(value), validate=False)
 
-    def add_key(self, key: str, value: str = ""):
-        if self.key_valid(key) is True:
+    def add_key(self, key: str, value: str = "", validate: bool = True):
+        is_valid = self.key_valid(key) if validate else Setting.key_valid(self, key)
+        if is_valid is True:
             with self._scroll:
                 with ui.row() as key_row:
                     key_row.classes("w-full items-center justify-between")
@@ -395,11 +396,11 @@ class NetworkInterfacePinning(Setting):
         if self.type is not None and self.type in items:
             for key, value in items[self.type].items():
                 if isinstance(value, list):
-                    self.add_key(key, "[" + ",".join(str(v) for v in value) + "]")
+                    self.add_key(key, "[" + ",".join(str(v) for v in value) + "]", validate=False)
                 elif isinstance(value, bool):
-                    self.add_key(key, str(value).lower())
+                    self.add_key(key, str(value).lower(), validate=False)
                 elif key in self.keys and self.keys[key].get("type") == "bool":
                     coerced = storage.coerce_bool(value)
-                    self.add_key(key, str(coerced).lower() if isinstance(coerced, bool) else str(value))
+                    self.add_key(key, str(coerced).lower() if isinstance(coerced, bool) else str(value), validate=False)
                 else:
-                    self.add_key(key, str(value))
+                    self.add_key(key, str(value), validate=False)

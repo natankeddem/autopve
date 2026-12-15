@@ -141,6 +141,33 @@ def test_global_and_disk_key_validation(isolated_env, nicegui_client):
         d_filter = Disk(answer="DiskFilter")
         assert d_filter.key_valid("disk-list") is False
 
+        # Legacy answers containing conflicting keys still render all saved keys
+        # so upgrading users can see and remove stale entries, while new conflicting
+        # additions remain blocked.
+        storage.answers["LegacyGlobalConflict"] = {
+            "global": {
+                "fqdn": "stale.local",
+                "fqdn.source": "from-dhcp",
+                "root-password": "plain",
+                "root-password-hashed": "$6$hash",
+            }
+        }
+        g_legacy = Global(answer="LegacyGlobalConflict")
+        assert {"fqdn", "fqdn.source", "root-password", "root-password-hashed"}.issubset(g_legacy._elements.keys())
+        g_legacy.add_key("fqdn.domain", "lab.local")
+        assert "fqdn.domain" not in g_legacy._elements
+
+        storage.answers["LegacyDiskConflict"] = {
+            "disk-setup": {
+                "filter.ID_SERIAL": "NVME*",
+                "disk-list": ["sda", "sdb"],
+            }
+        }
+        d_legacy = Disk(answer="LegacyDiskConflict")
+        assert {"filter.ID_SERIAL", "disk-list"}.issubset(d_legacy._elements.keys())
+        d_legacy.add_key("filter-match", "all")
+        assert "filter-match" not in d_legacy._elements
+
 
 async def test_boolean_serialization_and_empty_section_pruning(isolated_env, nicegui_client):
     main = isolated_env["main"]
