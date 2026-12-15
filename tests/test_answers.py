@@ -786,3 +786,97 @@ async def test_numeric_and_bool_filter_and_mapping_values_preserved_as_strings(i
     storage.normalize_answer(standalone)
     assert "disk-list" not in standalone["disk-setup"]
     assert standalone["disk-setup"]["filter.ID_ATA_ROTATION_RATE_RPM"] == "0"
+
+
+async def test_same_key_blank_child_overrides_preserve_default_while_false_and_zero_override(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    # 1. Same-key blanks (empty string, whitespace, empty list) preserve Default values
+    storage.answers["Default"] = {
+        "global": {
+            "keyboard": "de",
+            "country": "at",
+            "fqdn.source": "from-dhcp",
+            "fqdn.domain": "default.local",
+            "mailto": "admin@default.local",
+            "timezone": "Europe/Vienna",
+            "root-password": "default-secret",
+            "reboot-on-error": True,
+        },
+        "network": {
+            "source": "from-answer",
+            "cidr": "10.0.0.10/24",
+            "dns": "1.1.1.1",
+            "gateway": "10.0.0.1",
+        },
+        "network.interface-name-pinning": {"enabled": True},
+        "disk-setup": {
+            "filesystem": "zfs",
+            "zfs.raid": "raid1",
+            "zfs.copies": 2,
+            "disk-list": ["sda", "sdb"],
+        },
+    }
+    storage.answers["BlankSameKeys"] = {
+        "must_contain": ["blank-same-keys"],
+        "global": {
+            "country": "",
+            "timezone": "   ",
+            "root-password": "",
+            "fqdn.source": "from-dhcp",
+            "fqdn.domain": "",
+        },
+        "network": {"cidr": "  "},
+        "disk-setup": {
+            "zfs.raid": "",
+            "disk-list": [],
+        },
+    }
+    r1 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "blank-same-keys"}}}))
+    p1 = tomllib.loads(r1.body.decode())
+    assert p1["global"]["country"] == "at"
+    assert p1["global"]["timezone"] == "Europe/Vienna"
+    assert p1["global"]["root-password"] == "default-secret"
+    assert p1["global"]["fqdn"] == {"source": "from-dhcp", "domain": "default.local"}
+    assert p1["network"]["cidr"] == "10.0.0.10/24"
+    assert p1["disk-setup"]["zfs"]["raid"] == "raid1"
+    assert p1["disk-setup"]["disk-list"] == ["sda", "sdb"]
+
+    # Blank root-password-hashed on child also preserves Default's root-password-hashed
+    storage.answers["Default"]["global"].pop("root-password")
+    storage.answers["Default"]["global"]["root-password-hashed"] = "$6$default$hash"
+    storage.answers["BlankHashed"] = {
+        "must_contain": ["blank-hashed-same"],
+        "global": {"root-password-hashed": "   "},
+        "disk-setup": {"disk-list": ""},
+    }
+    r2 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "blank-hashed-same"}}}))
+    p2 = tomllib.loads(r2.body.decode())
+    assert p2["global"]["root-password-hashed"] == "$6$default$hash"
+    assert p2["disk-setup"]["disk-list"] == ["sda", "sdb"]
+
+    # 2. Intentional False and 0 overrides on child DO replace Default's True / non-zero values
+    storage.answers["FalseAndZeroChild"] = {
+        "must_contain": ["false-zero-child"],
+        "global": {"reboot-on-error": False},
+        "network.interface-name-pinning": {"enabled": False},
+        "disk-setup": {"zfs.copies": 0},
+    }
+    r3 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "false-zero-child"}}}))
+    p3 = tomllib.loads(r3.body.decode())
+    assert p3["global"]["reboot-on-error"] is False
+    assert p3["network"]["interface-name-pinning"]["enabled"] is False
+    assert p3["disk-setup"]["zfs"]["copies"] == 0
+
+    # 3. Switching Default static fqdn to dynamic with blank fqdn.domain omits domain cleanly
+    storage.answers["Default"]["global"].pop("fqdn.source", None)
+    storage.answers["Default"]["global"].pop("fqdn.domain", None)
+    storage.answers["Default"]["global"]["fqdn"] = "static.default.local"
+    storage.answers["DhcpBlankDomain"] = {
+        "must_contain": ["dhcp-blank-domain"],
+        "global": {"fqdn.source": "from-dhcp", "fqdn.domain": ""},
+    }
+    r4 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "dhcp-blank-domain"}}}))
+    p4 = tomllib.loads(r4.body.decode())
+    assert p4["global"]["fqdn"] == {"source": "from-dhcp"}

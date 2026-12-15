@@ -187,7 +187,7 @@ async def post_answer(request: Request) -> PlainTextResponse:
                             default_disk.pop("lvm", None)
                 elif "filesystem" in child_disk and storage.has_value(default_disk.get("filesystem")):
                     child_disk.pop("filesystem", None)
-            storage.merge_nested(merged, child_nested, override_tables=True)
+            storage.merge_nested(merged, child_nested, override_tables=True, preserve_nonempty=True)
             return response(answer, system_info, merged)
     return response("Default", system_info, default_data)
 

@@ -145,6 +145,10 @@ def resolve_fqdn_conflict(global_data: Dict[str, Any]) -> None:
         global_data["fqdn.source"] = "from-dhcp"
     elif isinstance(global_data.get("fqdn"), dict) and has_value(global_data["fqdn"].get("domain")) and not has_value(global_data["fqdn"].get("source")):
         global_data["fqdn"]["source"] = "from-dhcp"
+    if "fqdn.domain" in global_data and not has_value(global_data.get("fqdn.domain")) and (has_value(global_data.get("fqdn.source")) or nested_has_source):
+        del global_data["fqdn.domain"]
+    if isinstance(global_data.get("fqdn"), dict) and "domain" in global_data["fqdn"] and not has_value(global_data["fqdn"].get("domain")) and has_value(global_data["fqdn"].get("source")):
+        del global_data["fqdn"]["domain"]
 
 
 def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -283,11 +287,24 @@ _LITERAL_KEY_PATHS = {
 _is_nonempty_value = has_value
 
 
-def merge_nested(target: Dict[str, Any], incoming: Dict[str, Any], *, override_tables: bool = False) -> None:
+def merge_nested(
+    target: Dict[str, Any],
+    incoming: Dict[str, Any],
+    *,
+    override_tables: bool = False,
+    preserve_nonempty: bool = False,
+) -> None:
     for key, value in incoming.items():
         existing = target.get(key)
         if isinstance(existing, dict) and isinstance(value, dict):
-            merge_nested(existing, value, override_tables=override_tables)
+            merge_nested(
+                existing,
+                value,
+                override_tables=override_tables,
+                preserve_nonempty=preserve_nonempty,
+            )
+        elif preserve_nonempty and has_value(existing) and not has_value(value):
+            continue
         elif isinstance(existing, dict) and not isinstance(value, dict) and not override_tables:
             # Preserve a non-empty nested table over a plain scalar, but let a
             # non-empty scalar replace an all-empty placeholder table.
