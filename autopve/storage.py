@@ -171,21 +171,26 @@ _LITERAL_KEY_PATHS = {
 }
 
 
-def _merge_nested(target: Dict[str, Any], incoming: Dict[str, Any]) -> None:
+def merge_nested(target: Dict[str, Any], incoming: Dict[str, Any], *, override_tables: bool = False) -> None:
     for key, value in incoming.items():
         existing = target.get(key)
         if isinstance(existing, dict) and isinstance(value, dict):
-            _merge_nested(existing, value)
-        elif isinstance(existing, dict) and not isinstance(value, dict):
+            merge_nested(existing, value, override_tables=override_tables)
+        elif isinstance(existing, dict) and not isinstance(value, dict) and not override_tables:
             # Preserve more specific nested table over a plain scalar.
             continue
         else:
             target[key] = value
 
 
+_merge_nested = merge_nested
+
+
 def _prune_empty_tables(data: Dict[str, Any]) -> Dict[str, Any]:
     pruned: Dict[str, Any] = {}
     for key, value in data.items():
+        if value is None:
+            continue
         if isinstance(value, dict):
             cleaned = _prune_empty_tables(value)
             if cleaned:

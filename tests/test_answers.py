@@ -487,3 +487,52 @@ async def test_nested_answer_deep_merge_pruning_mapping_and_generic_inheritance(
             "mapping": {"aa:bb:cc:dd:ee:ff": "nic0"},
         },
     }
+
+
+async def test_empty_child_fqdn_mixed_representation_precedence_and_none_pruning(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    # 1. Empty child fqdn.source must not wipe Default's static fqdn
+    storage.answers["EmptyChildDhcpFqdn"] = {
+        "must_contain": ["empty-child-dhcp-fqdn"],
+        "global": {"fqdn.source": ""},
+    }
+    r1 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "empty-child-dhcp-fqdn"}}}))
+    assert tomllib.loads(r1.body.decode())["global"]["fqdn"] == "pveauto.testinstall"
+
+    # 2. Empty child fqdn must not wipe Default's dynamic fqdn.source/domain
+    storage.answers["Default"]["global"].pop("fqdn", None)
+    storage.answers["Default"]["global"]["fqdn.source"] = "from-dhcp"
+    storage.answers["Default"]["global"]["fqdn.domain"] = "default.local"
+    storage.answers["EmptyChildStaticFqdn"] = {
+        "must_contain": ["empty-child-static-fqdn"],
+        "global": {"fqdn": ""},
+    }
+    r2 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "empty-child-static-fqdn"}}}))
+    assert tomllib.loads(r2.body.decode())["global"]["fqdn"] == {"source": "from-dhcp", "domain": "default.local"}
+
+    # 3. Child overrides Default even across mixed top-level dotted vs nested representations
+    storage.answers["Default"]["network"] = {"source": "from-dhcp"}
+    storage.answers["Default"]["network.bond"] = {"mode": "802.3ad", "members": ["nic0", "nic1"]}
+    storage.answers["MixedOverrideChild"] = {
+        "must_contain": ["mixed-override"],
+        "network": {"bond.mode": "active-backup"},
+        "network.source": "from-answer",
+        "network.cidr": "10.0.0.50/24",
+    }
+    r3 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "mixed-override"}}}))
+    net3 = tomllib.loads(r3.body.decode())["network"]
+    assert net3 == {
+        "source": "from-answer",
+        "cidr": "10.0.0.50/24",
+        "bond": {"mode": "active-backup", "members": ["nic0", "nic1"]},
+    }
+
+    # 4. None scalar values are pruned cleanly so tomlkit.dumps never raises ConvertError
+    storage.answers["Default"]["global"]["mailto"] = None
+    storage.answers["Default"]["extra-null-section"] = {"only-none": None}
+    r4 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "fallback-none"}}}))
+    parsed4 = tomllib.loads(r4.body.decode())
+    assert "mailto" not in parsed4["global"]
+    assert "extra-null-section" not in parsed4

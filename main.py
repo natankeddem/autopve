@@ -110,93 +110,70 @@ async def post_answer(request: Request) -> PlainTextResponse:
                 if isinstance(entry, str) and len(entry) > 0 and entry in system_info_raw:
                     match = False
         if match is True:
-            if "global" in default_data and "global" in answer_data:
+            if isinstance(default_data.get("global"), dict) and isinstance(answer_data.get("global"), dict):
+                default_global = default_data["global"]
                 child_global = dict(answer_data["global"])
-                if any(k.startswith("fqdn.") for k in child_global):
-                    default_data["global"].pop("fqdn", None)
-                if "fqdn" in child_global:
-                    for key in list(default_data["global"].keys()):
-                        if key.startswith("fqdn."):
-                            del default_data["global"][key]
+                child_fqdn_dotted = [k for k in child_global if k.startswith("fqdn.")]
+                child_has_dynamic_fqdn = any(child_global.get(k) for k in child_fqdn_dotted) or (
+                    isinstance(child_global.get("fqdn"), dict) and any(child_global["fqdn"].values())
+                )
+                default_has_dynamic_fqdn = any(k.startswith("fqdn.") for k in default_global) or isinstance(default_global.get("fqdn"), dict)
+                if child_has_dynamic_fqdn:
+                    default_global.pop("fqdn", None)
+                elif child_fqdn_dotted and default_global.get("fqdn") and not isinstance(default_global.get("fqdn"), dict):
+                    for key in child_fqdn_dotted:
+                        child_global.pop(key, None)
+                if isinstance(child_global.get("fqdn"), str) and child_global["fqdn"]:
+                    for key in list(default_global.keys()):
+                        if key.startswith("fqdn.") or (key == "fqdn" and isinstance(default_global[key], dict)):
+                            del default_global[key]
+                elif "fqdn" in child_global and not child_global["fqdn"] and default_has_dynamic_fqdn:
+                    child_global.pop("fqdn", None)
                 if child_global.get("root-password"):
-                    default_data["global"].pop("root-password-hashed", None)
-                elif "root-password" in child_global and default_data["global"].get("root-password-hashed"):
+                    default_global.pop("root-password-hashed", None)
+                elif "root-password" in child_global and default_global.get("root-password-hashed"):
                     child_global.pop("root-password")
                 if child_global.get("root-password-hashed"):
-                    default_data["global"].pop("root-password", None)
-                elif "root-password-hashed" in child_global and default_data["global"].get("root-password"):
+                    default_global.pop("root-password", None)
+                elif "root-password-hashed" in child_global and default_global.get("root-password"):
                     child_global.pop("root-password-hashed")
-                default_data["global"].update(child_global)
-            elif "global" not in default_data and "global" in answer_data:
-                default_data["global"] = answer_data["global"]
-            if "network" in default_data and "network" in answer_data:
-                default_data["network"].update(answer_data["network"])
-            elif "network" not in default_data and "network" in answer_data:
-                default_data["network"] = answer_data["network"]
-            if "network.interface-name-pinning" in default_data and "network.interface-name-pinning" in answer_data:
-                default_data["network.interface-name-pinning"].update(answer_data["network.interface-name-pinning"])
-            elif "network.interface-name-pinning" not in default_data and "network.interface-name-pinning" in answer_data:
-                default_data["network.interface-name-pinning"] = answer_data["network.interface-name-pinning"]
-            if "network.interface-name-pinning.mapping" in default_data and "network.interface-name-pinning.mapping" in answer_data:
-                default_data["network.interface-name-pinning.mapping"].update(answer_data["network.interface-name-pinning.mapping"])
-            elif "network.interface-name-pinning.mapping" not in default_data and "network.interface-name-pinning.mapping" in answer_data:
-                default_data["network.interface-name-pinning.mapping"] = answer_data["network.interface-name-pinning.mapping"]
-            if "first-boot" in default_data and "first-boot" in answer_data:
-                default_data["first-boot"].update(answer_data["first-boot"])
-            elif "first-boot" not in default_data and "first-boot" in answer_data:
-                default_data["first-boot"] = answer_data["first-boot"]
-            if "post-installation-webhook" in default_data and "post-installation-webhook" in answer_data:
-                default_data["post-installation-webhook"].update(answer_data["post-installation-webhook"])
-            elif "post-installation-webhook" not in default_data and "post-installation-webhook" in answer_data:
-                default_data["post-installation-webhook"] = answer_data["post-installation-webhook"]
-            if "disk-setup" in default_data and "disk-setup" in answer_data:
+                answer_data["global"] = child_global
+            if isinstance(default_data.get("disk-setup"), dict) and isinstance(answer_data.get("disk-setup"), dict):
+                default_disk = default_data["disk-setup"]
                 child_disk = dict(answer_data["disk-setup"])
+                if "disk_list" in default_disk:
+                    if "disk-list" not in default_disk:
+                        default_disk["disk-list"] = default_disk["disk_list"]
+                    del default_disk["disk_list"]
+                if "disk_list" in child_disk:
+                    if "disk-list" not in child_disk:
+                        child_disk["disk-list"] = child_disk["disk_list"]
+                    del child_disk["disk_list"]
                 child_filters = [k for k in child_disk if k == "filter" or k.startswith("filter.")]
                 if child_filters:
-                    default_data["disk-setup"].pop("disk-list", None)
-                    default_data["disk-setup"].pop("disk_list", None)
-                if "disk-list" in child_disk or "disk_list" in child_disk:
-                    for key in list(default_data["disk-setup"].keys()):
+                    default_disk.pop("disk-list", None)
+                if "disk-list" in child_disk:
+                    for key in list(default_disk.keys()):
                         if key == "filter" or key == "filter-match" or key.startswith("filter."):
-                            del default_data["disk-setup"][key]
+                            del default_disk[key]
                 new_fs = child_disk.get("filesystem")
-                if new_fs and new_fs != default_data["disk-setup"].get("filesystem"):
-                    for key in list(default_data["disk-setup"].keys()):
+                if new_fs and new_fs != default_disk.get("filesystem"):
+                    for key in list(default_disk.keys()):
                         if (
-                            (new_fs != "zfs" and key.startswith("zfs."))
-                            or (new_fs != "btrfs" and key.startswith("btrfs."))
-                            or (new_fs not in ("ext4", "xfs") and key.startswith("lvm."))
+                            (new_fs != "zfs" and (key == "zfs" or key.startswith("zfs.")))
+                            or (new_fs != "btrfs" and (key == "btrfs" or key.startswith("btrfs.")))
+                            or (new_fs not in ("ext4", "xfs") and (key == "lvm" or key.startswith("lvm.")))
                         ):
-                            del default_data["disk-setup"][key]
-                default_data["disk-setup"].update(child_disk)
-                if ("disk-list" in default_data["disk-setup"] or "disk_list" in default_data["disk-setup"]) and not any(
-                    k == "filter" or k.startswith("filter.") for k in default_data["disk-setup"]
-                ):
-                    default_data["disk-setup"].pop("filter-match", None)
-            elif "disk-setup" not in default_data and "disk-setup" in answer_data:
-                default_data["disk-setup"] = answer_data["disk-setup"]
-            # Merge any remaining sections (network.bond, network.vlan, ...)
-            # so newly supported answer keys inherit correctly without having
-            # to add another special case here.
-            handled = {
-                "must_contain",
-                "must_not_contain",
-                "global",
-                "network",
-                "network.interface-name-pinning",
-                "network.interface-name-pinning.mapping",
-                "first-boot",
-                "post-installation-webhook",
-                "disk-setup",
-            }
-            for key, value in answer_data.items():
-                if key in handled:
-                    continue
-                if isinstance(value, dict) and isinstance(default_data.get(key), dict):
-                    default_data[key].update(value)
-                else:
-                    default_data[key] = value
-            return response(answer, system_info, default_data)
+                            del default_disk[key]
+                answer_data["disk-setup"] = child_disk
+            answer_data.pop("must_contain", None)
+            answer_data.pop("must_not_contain", None)
+            default_data.pop("must_contain", None)
+            default_data.pop("must_not_contain", None)
+            merged = storage.nested_answer(default_data)
+            child_nested = storage.nested_answer(answer_data)
+            storage.merge_nested(merged, child_nested, override_tables=True)
+            return response(answer, system_info, merged)
     return response("Default", system_info, default_data)
 
 
