@@ -433,7 +433,9 @@ def _nested_answer(data: Dict[str, Any], path: tuple[str, ...] = ()) -> Dict[str
                 return
             target[leaf] = value
         elif isinstance(existing, dict) and isinstance(value, dict):
-            _merge_nested(existing, value)
+            _merge_nested(existing, value, preserve_nonempty=True)
+        elif _is_nonempty_value(existing) and not _is_nonempty_value(value):
+            return
         else:
             target[leaf] = value
 

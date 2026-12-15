@@ -966,3 +966,17 @@ async def test_blank_dynamic_fqdn_without_source_or_domain_is_pruned(isolated_en
     blank_nested = {"global": {"fqdn": {"source": "", "domain": "   "}}}
     storage.normalize_answer(blank_nested)
     assert storage.nested_answer(blank_nested) == {}
+
+
+async def test_nested_answer_preserves_nonempty_values_over_empty_dotted_siblings(isolated_env):
+    storage = isolated_env["storage"]
+
+    assert storage.nested_answer({"global": {"fqdn": "pve.local"}, "global.fqdn": {"source": ""}}) == {
+        "global": {"fqdn": "pve.local"}
+    }
+    assert storage.nested_answer({"global": {"fqdn": "pve.local"}, "global.fqdn": ""}) == {
+        "global": {"fqdn": "pve.local"}
+    }
+    assert storage.nested_answer({"network": {"bond": {"mode": "802.3ad"}}, "network.bond": {"mode": ""}}) == {
+        "network": {"bond": {"mode": "802.3ad"}}
+    }
