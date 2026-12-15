@@ -213,3 +213,49 @@ async def test_disk_filter_match_selector_precision(isolated_env):
     assert ds4["disk-list"] == ["nvme0n1"]
     assert "filter" not in ds4
     assert "filter-match" not in ds4
+
+
+async def test_network_from_dhcp_strips_static_keys_non_destructively(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    # Default has static network + VLAN + bond + pinning; child switches to from-dhcp
+    storage.answers["Default"]["network"] = {
+        "source": "from-answer",
+        "cidr": "10.0.0.2/24",
+        "dns": "1.1.1.1",
+        "gateway": "10.0.0.1",
+        "filter.ID_NET_NAME_MAC": "*abc",
+        "vlan.vid": 10,
+        "bond.mode": "active-backup",
+        "bond.filter.ID_BUS": "pci",
+    }
+    storage.answers["Default"]["network.vlan"] = {"vid": 10}
+    storage.answers["Default"]["network.interface-name-pinning"] = {"enabled": True}
+    storage.answers["DhcpChild"] = {
+        "must_contain": ["dhcp-net-node"],
+        "network": {"source": "from-dhcp"},
+    }
+
+    r1 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "dhcp-net-node"}}}))
+    net1 = tomllib.loads(r1.body.decode())["network"]
+    assert net1 == {
+        "source": "from-dhcp",
+        "bond": {"mode": "active-backup", "filter": {"ID_BUS": "pci"}},
+        "interface-name-pinning": {"enabled": True},
+    }
+    # Stored Default must remain untouched (non-destructive)
+    assert storage.answers["Default"]["network"]["cidr"] == "10.0.0.2/24"
+    assert storage.answers["Default"]["network.vlan"] == {"vid": 10}
+
+    # Reverse: Default(from-dhcp) + Child(from-answer) keeps static keys and VLAN
+    storage.answers["Default"]["network"] = {"source": "from-dhcp"}
+    storage.answers["StaticChild"] = {
+        "must_contain": ["static-net-node"],
+        "network": {"source": "from-answer", "cidr": "10.0.0.3/24", "dns": "1.1.1.1", "gateway": "10.0.0.1"},
+    }
+    r2 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "static-net-node"}}}))
+    net2 = tomllib.loads(r2.body.decode())["network"]
+    assert net2["source"] == "from-answer"
+    assert net2["cidr"] == "10.0.0.3/24"
+    assert net2["vlan"] == {"vid": 10}
