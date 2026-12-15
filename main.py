@@ -6,7 +6,12 @@ from typing import Any, Dict
 import json
 import os
 import shlex
+import sys
 import tomlkit
+
+_venv_bin = os.path.dirname(sys.executable)
+if _venv_bin and _venv_bin not in os.environ.get("PATH", "").split(os.pathsep):
+    os.environ["PATH"] = _venv_bin + (os.pathsep + os.environ["PATH"] if os.environ.get("PATH") else "")
 
 os.environ.setdefault("NICEGUI_STORAGE_PATH", "data")
 if not os.path.exists("data"):

@@ -131,10 +131,13 @@ class Setting(Tab):
                                         row.classes("h-[40px]")
                                         el.DButton("Exit", on_click=lambda: dialog.submit("exit"))
                             await dialog
-                            if isinstance(control, el.FSelect):
-                                if editor.value not in control.options:
-                                    control.options.append(editor.value)
-                            control.value = editor.value
+                            if editor.value != (control.value or ""):
+                                if isinstance(control, el.FSelect):
+                                    if editor.value and editor.value not in control.options:
+                                        control.options.append(editor.value)
+                                    control.value = editor.value if editor.value else None
+                                else:
+                                    control.value = editor.value
 
                         ui.button(icon="edit", on_click=lambda _, control=control: open_edit_dialog(control)).tooltip("Open Editor")
                     ui.button(icon="remove", on_click=lambda _, key=key: self.remove_key(key)).tooltip("Remove")

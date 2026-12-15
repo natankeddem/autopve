@@ -422,3 +422,9 @@ def test_rm_playbook_and_mk_file_handle_symlinks_safely(isolated_env):
     # set_playbook refuses non-string values
     storage.mk_playbook("valid_pb")
     assert storage.set_playbook("valid_pb", "playbook.yaml", None) is False
+
+
+def test_systemd_service_and_main_include_venv_bin_on_path(isolated_env):
+    service_text = (REPO_ROOT / "resources" / "autopve.service").read_text(encoding="utf-8")
+    assert "/root/autopve/venv/bin" in service_text
+    assert os.path.dirname(sys.executable) in os.environ.get("PATH", "").split(os.pathsep)

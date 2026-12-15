@@ -466,6 +466,35 @@ def test_settings_hydration_handles_none_sections_none_values_and_empty_lists(is
         assert storage.answers["NonDestructiveHydrate"]["global"]["reboot-on-error"] is False
 
 
+async def test_settings_edit_dialog_preserves_blank_select_on_unchanged_exit(isolated_env, nicegui_client, monkeypatch):
+    from nicegui import core
+
+    storage = isolated_env["storage"]
+    storage.answers["BlankSelect"] = {"global": {"reboot-on-error": ""}}
+    monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+
+    with nicegui_client:
+        g = Global(answer="BlankSelect")
+        row = g._elements["reboot-on-error"]["row"]
+        control = g._elements["reboot-on-error"]["control"]
+        edit_btn = [e for e in row.descendants() if isinstance(e, ui.button) and e._props.get("icon") == "edit"][0]
+        click_listener = [l for l in edit_btn._event_listeners.values() if l.type == "click"][0]
+
+        click_listener.handler(SimpleNamespace(sender=edit_btn, client=nicegui_client))
+        for _ in range(30):
+            dialogs = [e for e in nicegui_client.elements.values() if isinstance(e, ui.dialog)]
+            if dialogs:
+                break
+            await asyncio.sleep(0.02)
+        assert dialogs
+        dialogs[-1].submit("exit")
+        await asyncio.sleep(0.05)
+
+        assert storage.answers["BlankSelect"]["global"]["reboot-on-error"] == ""
+        assert control.value is None
+        assert "" not in control.options
+
+
 def test_editor_handles_missing_playbook_file_without_crashing(isolated_env, nicegui_client):
     from autopve.tabs.editor import Editor
 
