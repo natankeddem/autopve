@@ -46,6 +46,13 @@ class Cli:
         self.prefix_line: str = ""
         self._stdout_terminals: List[el.Terminal] = []
         self._stderr_terminals: List[el.Terminal] = []
+        self._background_tasks: set[asyncio.Task] = set()
+
+    def _track_task(self, coro) -> asyncio.Task:
+        task = asyncio.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
 
     async def _wait_on_stream(self, stream: asyncio.streams.StreamReader) -> Union[str, None]:
         if self.separator is None:
@@ -137,9 +144,9 @@ class Cli:
         await self.terminal_write("\n" + self.prefix_line)
 
         # Create tasks to run in the background
-        controller_task = asyncio.create_task(self._controller(process=process, max_output_lines=max_output_lines))
-        stdout_task = asyncio.create_task(self._read_stdout(stream=process.stdout))
-        stderr_task = asyncio.create_task(self._read_stderr(stream=process.stderr))
+        controller_task = self._track_task(self._controller(process=process, max_output_lines=max_output_lines))
+        stdout_task = self._track_task(self._read_stdout(stream=process.stdout))
+        stderr_task = self._track_task(self._read_stderr(stream=process.stderr))
 
         if not wait:
             return process
@@ -191,9 +198,9 @@ class Cli:
         await self.terminal_write("\n" + self.prefix_line)
 
         # Create tasks to run in the background
-        controller_task = asyncio.create_task(self._controller(process=process, max_output_lines=max_output_lines))
-        stdout_task = asyncio.create_task(self._read_stdout(stream=process.stdout))
-        stderr_task = asyncio.create_task(self._read_stderr(stream=process.stderr))
+        controller_task = self._track_task(self._controller(process=process, max_output_lines=max_output_lines))
+        stdout_task = self._track_task(self._read_stdout(stream=process.stdout))
+        stderr_task = self._track_task(self._read_stderr(stream=process.stderr))
 
         if not wait:
             return process

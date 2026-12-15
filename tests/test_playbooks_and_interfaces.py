@@ -27,6 +27,19 @@ async def test_cli_execute_env_overrides_os_environ(monkeypatch):
     assert caller_env == {"ANSIBLE_CONFIG": "data/playbooks/demo/ansible.cfg"}
 
 
+async def test_cli_execute_wait_false_tracks_and_cleans_up_background_tasks():
+    c = Cli()
+    proc = await c.execute(f'{sys.executable} -c "import time; time.sleep(0.1); print(\'done\')"', wait=False)
+    assert len(c._background_tasks) == 3
+    await proc.wait()
+    for _ in range(30):
+        if not c._background_tasks:
+            break
+        await asyncio.sleep(0.05)
+    assert len(c._background_tasks) == 0
+    assert "".join(c.stdout).strip() == "done"
+
+
 def test_ssh_constructor_separator_and_config(tmp_path):
     s1 = Ssh(host="node1", hostname="10.0.0.10", username="root", path=str(tmp_path))
     assert s1.separator == b"\n"
@@ -53,8 +66,8 @@ def test_ssh_config_parsing_tolerates_formatting_and_malformed_lines(tmp_path):
                 "single_malformed_token",
                 "Host",
                 '  host\t"nodeA"',
-                "    HostName\t10.1.0.5",
-                "    User   admin",
+                "    hostname\t10.1.0.5",
+                "    user   admin",
                 "    BrokenOptionWithoutValue",
                 "Host   nodeB",
                 "    HostName 10.1.0.6",

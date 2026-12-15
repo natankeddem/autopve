@@ -52,9 +52,18 @@ class Ssh(cli.Cli):
         self._config_path: str = f"{self._path}/config"
         self._config: Dict[str, Dict[str, str]] = {}
         self.read_config()
-        self.hostname: str = hostname or self._config.get(host.replace(" ", ""), {}).get("HostName", "")
-        self.username: str = username or self._config.get(host.replace(" ", ""), {}).get("User", "")
+        host_cfg = self._config.get(self.host, {})
+        self.hostname: str = hostname or self._get_option(host_cfg, "HostName")
+        self.username: str = username or self._get_option(host_cfg, "User")
         self.set_config()
+
+    @staticmethod
+    def _get_option(host_cfg: Dict[str, str], name: str) -> str:
+        target = name.lower()
+        for key, value in host_cfg.items():
+            if key.lower() == target:
+                return value
+        return ""
 
     def read_config(self) -> None:
         self._config = {}

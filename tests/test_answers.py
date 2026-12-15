@@ -536,3 +536,17 @@ async def test_empty_child_fqdn_mixed_representation_precedence_and_none_pruning
     parsed4 = tomllib.loads(r4.body.decode())
     assert "mailto" not in parsed4["global"]
     assert "extra-null-section" not in parsed4
+
+
+async def test_answer_and_playbook_request_handle_null_dmi_safely(isolated_env):
+    from autopve.interfaces.cli import Cli
+    from autopve.tabs.history import PlaybookRequest
+
+    main = isolated_env["main"]
+    history = isolated_env["history"]
+
+    for payload in ({"dmi": None}, {"dmi": {"system": None}}, {"dmi": {"system": {"name": None}}}):
+        resp = await main.post_answer(FakeRequest(payload))
+        assert resp.status_code == 200
+        assert history.Answer._share.answer_history[-1]["name"] == ""
+        assert PlaybookRequest(playbook="demo", cli=Cli(), system_info=payload).name == ""

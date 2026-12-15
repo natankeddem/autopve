@@ -35,6 +35,19 @@ def update_grids():
         logger.debug(f"Removed history tab: {history}. Total history tabs: {len(histories)}")
 
 
+def _extract_system_name(system_info: Any) -> str:
+    if not isinstance(system_info, dict):
+        return ""
+    dmi = system_info.get("dmi")
+    if not isinstance(dmi, dict):
+        return ""
+    system = dmi.get("system")
+    if not isinstance(system, dict):
+        return ""
+    name = system.get("name")
+    return name if isinstance(name, str) else ""
+
+
 @dataclass(kw_only=True)
 class AnswerRequest:
     answer: str
@@ -44,11 +57,7 @@ class AnswerRequest:
 
     @property
     def name(self) -> str:
-        if "dmi" in self.system_info:
-            if "system" in self.system_info["dmi"]:
-                if "name" in self.system_info["dmi"]["system"]:
-                    return self.system_info["dmi"]["system"]["name"]
-        return ""
+        return _extract_system_name(self.system_info)
 
 
 @dataclass(kw_only=True)
@@ -60,11 +69,7 @@ class PlaybookRequest:
 
     @property
     def name(self) -> str:
-        if "dmi" in self.system_info:
-            if "system" in self.system_info["dmi"]:
-                if "name" in self.system_info["dmi"]["system"]:
-                    return self.system_info["dmi"]["system"]["name"]
-        return ""
+        return _extract_system_name(self.system_info)
 
 
 class SelectionConfirm:
