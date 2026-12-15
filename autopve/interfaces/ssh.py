@@ -35,9 +35,9 @@ class Ssh(cli.Cli):
         password: Optional[str] = None,
         options: Optional[Dict[str, str]] = None,
         path: str = "data",
-        seperator: bytes = b"\n",
+        separator: bytes = b"\n",
     ) -> None:
-        super().__init__(seperator=seperator)
+        super().__init__(separator=separator)
         self._raw_path: str = path
         self._path: Path = Path(path).resolve()
         self.host: str = host.replace(" ", "")
