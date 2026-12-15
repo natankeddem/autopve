@@ -180,6 +180,9 @@ def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
             else:
                 del global_data["root-password-hashed"]
 
+    if "network.interface-name-pinning.enabled" in data:
+        data["network.interface-name-pinning.enabled"] = coerce_bool(data["network.interface-name-pinning.enabled"])
+
     pinning = data.get("network.interface-name-pinning")
     if isinstance(pinning, dict):
         for key in _BOOL_KEYS["network.interface-name-pinning"]:
@@ -220,6 +223,40 @@ def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(nested_pinning, dict) and "enabled" in nested_pinning:
             nested_pinning["enabled"] = coerce_bool(nested_pinning["enabled"])
         _stringify_filter_entries(network, include_nested_subsections=True)
+
+    # Proxmox rejects orphaned [network.interface-name-pinning.mapping] without enabled = true.
+    pinning_enabled_values = []
+    if "network.interface-name-pinning.enabled" in data:
+        pinning_enabled_values.append(data["network.interface-name-pinning.enabled"])
+    if isinstance(pinning, dict) and "enabled" in pinning:
+        pinning_enabled_values.append(pinning["enabled"])
+    if isinstance(network, dict):
+        if "interface-name-pinning.enabled" in network:
+            pinning_enabled_values.append(network["interface-name-pinning.enabled"])
+        nested_pinning = network.get("interface-name-pinning")
+        if isinstance(nested_pinning, dict) and "enabled" in nested_pinning:
+            pinning_enabled_values.append(nested_pinning["enabled"])
+    if not any(v is True for v in pinning_enabled_values):
+        data.pop("network.interface-name-pinning.mapping", None)
+        for key in list(data):
+            if isinstance(key, str) and key.startswith("network.interface-name-pinning.mapping."):
+                del data[key]
+        if isinstance(pinning, dict):
+            pinning.pop("mapping", None)
+            for key in list(pinning):
+                if isinstance(key, str) and key.startswith("mapping."):
+                    del pinning[key]
+        if isinstance(network, dict):
+            network.pop("interface-name-pinning.mapping", None)
+            for key in list(network):
+                if isinstance(key, str) and key.startswith("interface-name-pinning.mapping."):
+                    del network[key]
+            nested_pinning = network.get("interface-name-pinning")
+            if isinstance(nested_pinning, dict):
+                nested_pinning.pop("mapping", None)
+                for key in list(nested_pinning):
+                    if isinstance(key, str) and key.startswith("mapping."):
+                        del nested_pinning[key]
 
     network_source = network.get("source") if isinstance(network, dict) else None
     if network_source is None:

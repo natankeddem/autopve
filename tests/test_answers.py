@@ -880,3 +880,55 @@ async def test_same_key_blank_child_overrides_preserve_default_while_false_and_z
     r4 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "dhcp-blank-domain"}}}))
     p4 = tomllib.loads(r4.body.decode())
     assert p4["global"]["fqdn"] == {"source": "from-dhcp"}
+
+
+async def test_nic_pinning_strips_orphaned_mappings_non_destructively(isolated_env, nicegui_client):
+    from nicegui import ui
+    from autopve.tabs.settings import NetworkInterfacePinning
+
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    # 1. Unchecking Enable in NIC Pinning keeps saved MAC mappings in storage
+    # while omitting [network.interface-name-pinning] and mapping from /answer TOML
+    storage.answers["PinToggle"] = {
+        "must_contain": ["pin-toggle"],
+        "network.interface-name-pinning": {"enabled": True},
+        "network.interface-name-pinning.mapping": {"aa:bb:cc:dd:ee:ff": "nic0"},
+    }
+    with nicegui_client:
+        NetworkInterfacePinning(answer="PinToggle")
+        cb = [e for e in nicegui_client.elements.values() if isinstance(e, ui.checkbox)][-1]
+        assert cb.value is True
+        cb.value = False
+
+    assert storage.answers["PinToggle"]["network.interface-name-pinning.mapping"] == {"aa:bb:cc:dd:ee:ff": "nic0"}
+    r1 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "pin-toggle"}}}))
+    body1 = r1.body.decode()
+    assert "interface-name-pinning" not in body1
+    assert "interface-name-pinning" not in tomllib.loads(body1)["network"]
+
+    # 2. Explicit enabled=False keeps enabled=false and strips mappings (including child overriding Default)
+    storage.answers["Default"]["network.interface-name-pinning"] = {"enabled": True}
+    storage.answers["Default"]["network.interface-name-pinning.mapping"] = {"aa:bb:cc:dd:ee:ff": "nic0"}
+    storage.answers["PinExplicitOff"] = {
+        "must_contain": ["pin-explicit-off"],
+        "network.interface-name-pinning": {"enabled": False},
+    }
+    r2 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "pin-explicit-off"}}}))
+    net2 = tomllib.loads(r2.body.decode())["network"]
+    assert net2["interface-name-pinning"] == {"enabled": False}
+    assert storage.answers["Default"]["network.interface-name-pinning.mapping"] == {"aa:bb:cc:dd:ee:ff": "nic0"}
+
+    # 3. Default(enabled=True) + Child(mapping only, checkbox unchecked) inherits enabled=true and emits both
+    storage.answers["Default"].pop("network.interface-name-pinning.mapping", None)
+    storage.answers["PinChildMapOnly"] = {
+        "must_contain": ["pin-child-map"],
+        "network.interface-name-pinning.mapping": {"11:22:33:44:55:66": "nic1"},
+    }
+    r3 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "pin-child-map"}}}))
+    net3 = tomllib.loads(r3.body.decode())["network"]
+    assert net3["interface-name-pinning"] == {
+        "enabled": True,
+        "mapping": {"11:22:33:44:55:66": "nic1"},
+    }
