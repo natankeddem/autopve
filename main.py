@@ -73,6 +73,12 @@ async def post_answer(request: Request) -> PlainTextResponse:
     from autopve.tabs import history
 
     def response(answer: str, system_info: Dict[str, Any], data: Dict[str, Any]):
+        global_data = data.get("global")
+        if isinstance(global_data, dict) and "root-password" in global_data and "root-password-hashed" in global_data:
+            if global_data["root-password-hashed"]:
+                del global_data["root-password"]
+            else:
+                del global_data["root-password-hashed"]
         for section in ["global", "network", "first-boot", "network.interface-name-pinning", "network.interface-name-pinning.mapping", "post-installation-webhook", "disk-setup"]:
             if section in data and len(data[section]) == 0:
                 del data[section]
@@ -111,13 +117,22 @@ async def post_answer(request: Request) -> PlainTextResponse:
                     match = False
         if match is True:
             if "global" in default_data and "global" in answer_data:
-                if any(k.startswith("fqdn.") for k in answer_data["global"]):
+                child_global = dict(answer_data["global"])
+                if any(k.startswith("fqdn.") for k in child_global):
                     default_data["global"].pop("fqdn", None)
-                if "fqdn" in answer_data["global"]:
+                if "fqdn" in child_global:
                     for key in list(default_data["global"].keys()):
                         if key.startswith("fqdn."):
                             del default_data["global"][key]
-                default_data["global"].update(answer_data["global"])
+                if child_global.get("root-password"):
+                    default_data["global"].pop("root-password-hashed", None)
+                elif "root-password" in child_global and default_data["global"].get("root-password-hashed"):
+                    child_global.pop("root-password")
+                if child_global.get("root-password-hashed"):
+                    default_data["global"].pop("root-password", None)
+                elif "root-password-hashed" in child_global and default_data["global"].get("root-password"):
+                    child_global.pop("root-password-hashed")
+                default_data["global"].update(child_global)
             elif "global" not in default_data and "global" in answer_data:
                 default_data["global"] = answer_data["global"]
             if "network" in default_data and "network" in answer_data:

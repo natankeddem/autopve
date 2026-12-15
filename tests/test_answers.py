@@ -125,3 +125,47 @@ async def test_answer_endpoint_over_asgi_http(isolated_env):
         assert r.status_code == 200
         parsed = tomllib.loads(r.text)
         assert parsed["global"]["fqdn"] == "pveauto.testinstall"
+
+
+async def test_root_password_and_hashed_mutual_exclusion(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    # Default(root-password) -> Child(root-password-hashed)
+    storage.answers["HashedChild"] = {
+        "must_contain": ["hashed-node"],
+        "global": {"root-password-hashed": "$6$salt$hash"},
+    }
+    r1 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "hashed-node"}}}))
+    g1 = tomllib.loads(r1.body.decode())["global"]
+    assert g1["root-password-hashed"] == "$6$salt$hash"
+    assert "root-password" not in g1
+
+    # Empty child root-password-hashed preserves Default's root-password
+    storage.answers["EmptyHashedChild"] = {
+        "must_contain": ["empty-hashed"],
+        "global": {"root-password-hashed": ""},
+    }
+    r2 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "empty-hashed"}}}))
+    g2 = tomllib.loads(r2.body.decode())["global"]
+    assert g2["root-password"] == "123456"
+    assert "root-password-hashed" not in g2
+
+    # Default(root-password-hashed) -> Child(root-password)
+    storage.answers["Default"]["global"].pop("root-password")
+    storage.answers["Default"]["global"]["root-password-hashed"] = "$6$default$hash"
+    storage.answers["PlainChild"] = {
+        "must_contain": ["plain-node"],
+        "global": {"root-password": "new-plain-password"},
+    }
+    r3 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "plain-node"}}}))
+    g3 = tomllib.loads(r3.body.decode())["global"]
+    assert g3["root-password"] == "new-plain-password"
+    assert "root-password-hashed" not in g3
+
+    # Legacy single answer containing both keys resolves cleanly without mutating storage
+    storage.answers["Default"]["global"]["root-password"] = "legacy-plain"
+    r4 = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "fallback-default"}}}))
+    g4 = tomllib.loads(r4.body.decode())["global"]
+    assert g4["root-password-hashed"] == "$6$default$hash"
+    assert "root-password" not in g4

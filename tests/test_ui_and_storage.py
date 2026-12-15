@@ -53,19 +53,21 @@ async def test_drawer_file_upload_overwrite_and_sanitization(isolated_env, niceg
 
 def test_global_and_disk_key_validation(isolated_env, nicegui_client):
     storage = isolated_env["storage"]
-    storage.answers["StaticHost"] = {"global": {"fqdn": "pve1.lab.local"}}
-    storage.answers["DhcpHost"] = {"global": {"fqdn.source": "from-dhcp"}}
+    storage.answers["StaticHost"] = {"global": {"fqdn": "pve1.lab.local", "root-password": "secret"}}
+    storage.answers["DhcpHost"] = {"global": {"fqdn.source": "from-dhcp", "root-password-hashed": "$6$hash"}}
     storage.answers["DiskFilter"] = {"disk-setup": {"filter.ID_SERIAL": "NVME*"}}
 
     with nicegui_client:
         g_static = Global(answer="StaticHost")
         assert g_static.key_valid("fqdn.source") is False
         assert g_static.key_valid("fqdn.domain") is False
+        assert g_static.key_valid("root-password-hashed") is False
         assert g_static.key_valid("mailto") is True
 
         g_dhcp = Global(answer="DhcpHost")
         assert g_dhcp.key_valid("fqdn") is False
         assert g_dhcp.key_valid("fqdn.domain") is True
+        assert g_dhcp.key_valid("root-password") is False
 
         d_default = Disk(answer="Default")
         assert d_default.key_valid("filter.ID_SERIAL") is False

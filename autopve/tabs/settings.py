@@ -238,6 +238,12 @@ class Global(Setting):
             elif key == "fqdn" and any(k.startswith("fqdn.") for k in self._elements.keys()):
                 el.Notification("Can not add fqdn when fqdn.source or fqdn.domain is utilized!", type="negative", timeout=5)
                 return False
+            elif key == "root-password" and "root-password-hashed" in self._elements.keys():
+                el.Notification("Can not add root-password when root-password-hashed is utilized!", type="negative", timeout=5)
+                return False
+            elif key == "root-password-hashed" and "root-password" in self._elements.keys():
+                el.Notification("Can not add root-password-hashed when root-password is utilized!", type="negative", timeout=5)
+                return False
             return True
         return False
 
