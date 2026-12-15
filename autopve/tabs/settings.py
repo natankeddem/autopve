@@ -61,6 +61,9 @@ class Setting(Tab):
                     self.add_key(key, "[" + ",".join(str(v) for v in value) + "]")
                 elif isinstance(value, bool):
                     self.add_key(key, str(value).lower())
+                elif key in self.keys and self.keys[key].get("type") == "bool":
+                    coerced = storage.coerce_bool(value)
+                    self.add_key(key, str(coerced).lower() if isinstance(coerced, bool) else str(value))
                 else:
                     self.add_key(key, str(value))
 
@@ -145,7 +148,8 @@ class Setting(Tab):
                 elif self.keys[key]["type"] == "int":
                     v = int(value)
                 elif self.keys[key]["type"] == "bool":
-                    v = value.strip().lower() == "true"
+                    coerced = storage.coerce_bool(value)
+                    v = coerced if isinstance(coerced, bool) else False
                 else:
                     v = value
             else:
@@ -371,9 +375,10 @@ class NetworkInterfacePinning(Setting):
             col.classes("w-[560px] items-center")
             with ui.card() as card:
                 card.classes("w-full")
+                enabled = storage.coerce_bool(storage.answer(self.answer).get("network.interface-name-pinning", {}).get("enabled", False))
                 ui.checkbox(
                     text="Enable",
-                    value=bool(storage.answer(self.answer).get("network.interface-name-pinning", {}).get("enabled", False)),
+                    value=enabled is True,
                     on_change=lambda e: control_pinning(e.value),
                 )
                 with ui.row() as row:
@@ -393,5 +398,8 @@ class NetworkInterfacePinning(Setting):
                     self.add_key(key, "[" + ",".join(str(v) for v in value) + "]")
                 elif isinstance(value, bool):
                     self.add_key(key, str(value).lower())
+                elif key in self.keys and self.keys[key].get("type") == "bool":
+                    coerced = storage.coerce_bool(value)
+                    self.add_key(key, str(coerced).lower() if isinstance(coerced, bool) else str(value))
                 else:
                     self.add_key(key, str(value))

@@ -11,7 +11,7 @@ from autopve.content import Content
 from autopve.drawer import Drawer
 from autopve.interfaces.cli import Cli
 from autopve.tabs.history import Answer, AnswerRequest, Playbook, PlaybookRequest
-from autopve.tabs.settings import Disk, Global, NetworkInterfacePinning, PostInstallWebhook
+from autopve.tabs.settings import Disk, Global, Network, NetworkInterfacePinning, PostInstallWebhook
 from tests.conftest import FakeRequest
 
 
@@ -103,11 +103,41 @@ async def test_boolean_serialization_and_empty_section_pruning(isolated_env, nic
         assert parsed["global"]["root-password"] == "true"
         assert "reboot-on-error = false" in text
 
-        # NIC pinning checkbox reflects enabled=False accurately
+        # NIC pinning checkbox reflects enabled=False and legacy string "false"/"true" accurately
         storage.answers["PinOff"] = {"network.interface-name-pinning": {"enabled": False}}
         NetworkInterfacePinning(answer="PinOff")
         checkboxes = [e for e in nicegui_client.elements.values() if isinstance(e, ui.checkbox)]
         assert checkboxes[-1].value is False
+
+        storage.answers["PinLegacyFalse"] = {"network.interface-name-pinning": {"enabled": "false"}}
+        NetworkInterfacePinning(answer="PinLegacyFalse")
+        checkboxes = [e for e in nicegui_client.elements.values() if isinstance(e, ui.checkbox)]
+        assert checkboxes[-1].value is False
+
+        storage.answers["PinLegacyTrue"] = {"network.interface-name-pinning": {"enabled": "true"}}
+        NetworkInterfacePinning(answer="PinLegacyTrue")
+        checkboxes = [e for e in nicegui_client.elements.values() if isinstance(e, ui.checkbox)]
+        assert checkboxes[-1].value is True
+
+        # Setting.set_key uses coerce_bool for typed bool keys
+        g.set_key("reboot-on-error", "yes")
+        assert storage.answers["BoolAns"]["global"]["reboot-on-error"] is True
+        g.set_key("reboot-on-error", "0")
+        assert storage.answers["BoolAns"]["global"]["reboot-on-error"] is False
+
+        # Opening a settings tab must NOT destructively strip saved fields in storage.answers
+        storage.answers["DhcpSavedStatic"] = {
+            "network": {
+                "source": "from-dhcp",
+                "cidr": "10.0.0.2/24",
+                "dns": "1.1.1.1",
+                "gateway": "10.0.0.1",
+            }
+        }
+        Network(answer="DhcpSavedStatic")
+        assert storage.answers["DhcpSavedStatic"]["network"]["cidr"] == "10.0.0.2/24"
+        assert storage.answers["DhcpSavedStatic"]["network"]["dns"] == "1.1.1.1"
+        assert storage.answers["DhcpSavedStatic"]["network"]["gateway"] == "10.0.0.1"
 
         # Removing last key prunes empty section dict
         wh = PostInstallWebhook(answer="BoolAns")

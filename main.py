@@ -73,32 +73,21 @@ async def post_answer(request: Request) -> PlainTextResponse:
     from autopve.tabs import history
 
     def response(answer: str, system_info: Dict[str, Any], data: Dict[str, Any]):
-        global_data = data.get("global")
-        if isinstance(global_data, dict) and "root-password" in global_data and "root-password-hashed" in global_data:
-            if global_data["root-password-hashed"]:
-                del global_data["root-password"]
-            else:
-                del global_data["root-password-hashed"]
-        network_data = data.get("network")
-        network_source = network_data.get("source") if isinstance(network_data, dict) else None
-        if network_source is None:
-            network_source = data.get("network.source")
-        if network_source == "from-dhcp":
-            if isinstance(network_data, dict):
-                for key in ("cidr", "dns", "gateway", "filter-match"):
-                    network_data.pop(key, None)
-                for key in list(network_data):
-                    if key == "filter" or key.startswith("filter.") or key == "vlan" or key.startswith("vlan."):
-                        del network_data[key]
-            forbidden_network = ("cidr", "dns", "gateway", "filter", "vlan")
-            for key in list(data):
-                if not isinstance(key, str) or not key.startswith("network."):
-                    continue
-                leaf = key[len("network."):]
-                if leaf == "filter-match" or any(leaf == name or leaf.startswith(name + ".") for name in forbidden_network):
-                    del data[key]
-        for section in ["global", "network", "first-boot", "network.interface-name-pinning", "network.interface-name-pinning.mapping", "post-installation-webhook", "disk-setup"]:
-            if section in data and len(data[section]) == 0:
+        storage.normalize_answer(data)
+        # Autopve-internal matching keys never belong in the Proxmox answer.
+        data.pop("must_contain", None)
+        data.pop("must_not_contain", None)
+        for section in [
+            "global",
+            "network",
+            "first-boot",
+            "network.interface-name-pinning",
+            "network.interface-name-pinning.mapping",
+            "post-installation-webhook",
+            "disk-setup",
+        ]:
+            value = data.get(section)
+            if isinstance(value, (dict, list)) and len(value) == 0:
                 del data[section]
         tomls = tomlkit.dumps(data)
         toml_fixed = ""

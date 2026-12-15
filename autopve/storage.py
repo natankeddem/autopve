@@ -45,6 +45,127 @@ def answer(name: str, copy: bool = False) -> dict:
         return json.loads(json.dumps(answers[name]))
 
 
+_BOOL_KEYS = {
+    "global": ("reboot-on-error",),
+    "network.interface-name-pinning": ("enabled",),
+}
+_TRUE_VALUES = ("true", "1", "yes", "on")
+_FALSE_VALUES = ("false", "0", "no", "off")
+
+
+def coerce_bool(value: Any) -> Any:
+    """Convert common boolean representations to bool, leaving other values alone."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in _TRUE_VALUES:
+            return True
+        if normalized in _FALSE_VALUES:
+            return False
+    elif isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    return value
+
+
+def normalize_answer(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Resolve conflicting or legacy answer values in place.
+
+    Older autopve versions and the settings UI could save combinations that
+    Proxmox rejects, such as both ``fqdn`` and ``fqdn.source``, both
+    ``disk-list`` and ``filter``, or a plain password next to a hashed one.
+    This keeps generated answers valid even for configurations saved before
+    the corresponding UI validation existed.
+    """
+    if not isinstance(data, dict):
+        return data
+
+    global_data = data.get("global")
+    if isinstance(global_data, dict):
+        for key in _BOOL_KEYS["global"]:
+            if key in global_data:
+                global_data[key] = coerce_bool(global_data[key])
+
+        # fqdn = "..." and fqdn.source/fqdn.domain are mutually exclusive.
+        # Prefer the dynamic variant, since fqdn.domain is only valid with it.
+        if any(key.startswith("fqdn.") for key in global_data) and "fqdn" in global_data:
+            del global_data["fqdn"]
+        if "fqdn.domain" in global_data and "fqdn.source" not in global_data:
+            global_data["fqdn.source"] = "from-dhcp"
+        elif isinstance(global_data.get("fqdn"), dict) and "domain" in global_data["fqdn"] and "source" not in global_data["fqdn"]:
+            global_data["fqdn"]["source"] = "from-dhcp"
+
+        # Either root-password or root-password-hashed may be set, never both.
+        if "root-password" in global_data and "root-password-hashed" in global_data:
+            if global_data["root-password-hashed"]:
+                del global_data["root-password"]
+            else:
+                del global_data["root-password-hashed"]
+
+    pinning = data.get("network.interface-name-pinning")
+    if isinstance(pinning, dict):
+        for key in _BOOL_KEYS["network.interface-name-pinning"]:
+            if key in pinning:
+                pinning[key] = coerce_bool(pinning[key])
+
+    network = data.get("network")
+    if isinstance(network, dict):
+        if "interface-name-pinning.enabled" in network:
+            network["interface-name-pinning.enabled"] = coerce_bool(network["interface-name-pinning.enabled"])
+        nested_pinning = network.get("interface-name-pinning")
+        if isinstance(nested_pinning, dict) and "enabled" in nested_pinning:
+            nested_pinning["enabled"] = coerce_bool(nested_pinning["enabled"])
+
+    network_source = network.get("source") if isinstance(network, dict) else None
+    if network_source is None:
+        network_source = data.get("network.source")
+    if network_source == "from-dhcp":
+        # Proxmox rejects static network settings and a management VLAN when
+        # the network is sourced from DHCP.
+        if isinstance(network, dict):
+            for key in ("cidr", "dns", "gateway", "filter-match"):
+                network.pop(key, None)
+            for key in list(network):
+                if key == "filter" or key.startswith("filter.") or key == "vlan" or key.startswith("vlan."):
+                    del network[key]
+        # The same keys can also be stored as flat top-level answer keys
+        # (for example "network.vlan.vid"). They must be removed as well,
+        # while "network.bond" and "network.interface-name-pinning" stay.
+        forbidden = ("cidr", "dns", "gateway", "filter", "vlan")
+        for key in list(data):
+            if not isinstance(key, str) or not key.startswith("network."):
+                continue
+            leaf = key[len("network."):]
+            if leaf == "filter-match" or any(leaf == name or leaf.startswith(name + ".") for name in forbidden):
+                del data[key]
+
+    disk = data.get("disk-setup")
+    if isinstance(disk, dict):
+        # Migrate the old snake_case key and keep only one disk selector.
+        if "disk_list" in disk:
+            if "disk-list" not in disk:
+                disk["disk-list"] = disk["disk_list"]
+            del disk["disk_list"]
+
+        filter_keys = [key for key in disk if key == "filter" or key == "filter-match" or key.startswith("filter.")]
+        if "disk-list" in disk and filter_keys:
+            for key in filter_keys:
+                del disk[key]
+
+        # Filesystem-specific options are only valid for their filesystem.
+        filesystem = disk.get("filesystem")
+        if filesystem in ("ext4", "xfs", "zfs", "btrfs"):
+            for key in list(disk):
+                if (key == "zfs" or key.startswith("zfs.")) and filesystem != "zfs":
+                    del disk[key]
+                elif (key == "btrfs" or key.startswith("btrfs.")) and filesystem != "btrfs":
+                    del disk[key]
+                elif (key == "lvm" or key.startswith("lvm.")) and filesystem not in ("ext4", "xfs"):
+                    del disk[key]
+
+    return data
+
+
 def playbooks():
     return os.listdir("data/playbooks")
 

@@ -259,3 +259,97 @@ async def test_network_from_dhcp_strips_static_keys_non_destructively(isolated_e
     assert net2["source"] == "from-answer"
     assert net2["cidr"] == "10.0.0.3/24"
     assert net2["vlan"] == {"vid": 10}
+
+
+async def test_legacy_normalization_bool_coercion_and_internal_keys_stripped(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+
+    # coerce_bool handles legacy string/int representations without touching non-booleans
+    assert storage.coerce_bool("true") is True
+    assert storage.coerce_bool("YES") is True
+    assert storage.coerce_bool("on") is True
+    assert storage.coerce_bool(1) is True
+    assert storage.coerce_bool("false") is False
+    assert storage.coerce_bool("No") is False
+    assert storage.coerce_bool("off") is False
+    assert storage.coerce_bool(0) is False
+    assert storage.coerce_bool(2) == 2
+    assert storage.coerce_bool("custom") == "custom"
+
+    storage.answers["Default"] = {
+        "must_contain": ["should-not-emit"],
+        "must_not_contain": ["also-internal"],
+        "global": {
+            "keyboard": "en-us",
+            "country": "us",
+            "fqdn": "stale.local",
+            "fqdn.domain": "lab.local",
+            "mailto": "root@lab.local",
+            "timezone": "UTC",
+            "root-password": "plain",
+            "root-password-hashed": "$6$hash",
+            "reboot-on-error": "false",
+        },
+        "network": {
+            "source": "from-dhcp",
+            "cidr": "10.0.0.5/24",
+        },
+        "network.interface-name-pinning": {
+            "enabled": "false",
+        },
+        "disk-setup": {
+            "filesystem": "zfs",
+            "disk_list": ["sda", "sdb"],
+            "filter.ID_SERIAL": "STALE*",
+            "filter-match": "all",
+            "zfs.raid": "raid1",
+            "zfs.compress": "on",
+            "btrfs.raid": "raid0",
+            "lvm": {"hdsize": 50},
+        },
+    }
+
+    resp = await main.post_answer(FakeRequest({"dmi": {"system": {"name": "legacy-node"}}}))
+    body = resp.body.decode()
+    parsed = tomllib.loads(body)
+
+    # Internal matching keys stripped
+    assert "must_contain" not in parsed
+    assert "must_not_contain" not in parsed
+
+    # Global conflicts & bool coercion resolved
+    assert parsed["global"]["fqdn"] == {"source": "from-dhcp", "domain": "lab.local"}
+    assert parsed["global"]["root-password-hashed"] == "$6$hash"
+    assert "root-password" not in parsed["global"]
+    assert parsed["global"]["reboot-on-error"] is False
+
+    # Network static key stripped & pinning enabled coerced to False
+    assert parsed["network"] == {
+        "source": "from-dhcp",
+        "interface-name-pinning": {"enabled": False},
+    }
+
+    # Disk legacy disk_list migrated, conflicting filters & stale fs keys stripped,
+    # while zfs.compress stays string "on" (not coerced to True)
+    assert parsed["disk-setup"] == {
+        "filesystem": "zfs",
+        "disk-list": ["sda", "sdb"],
+        "zfs": {"raid": "raid1", "compress": "on"},
+    }
+
+    # Normalization ran on a copy; stored Default remains untouched
+    assert storage.answers["Default"]["global"]["reboot-on-error"] == "false"
+    assert storage.answers["Default"]["network"]["cidr"] == "10.0.0.5/24"
+    assert "disk_list" in storage.answers["Default"]["disk-setup"]
+
+    # Flat network.source = "from-dhcp" cleanup and normalize_answer idempotence
+    flat_copy = {
+        "network.source": "from-dhcp",
+        "network.cidr": "10.0.0.9/24",
+        "network.vlan.vid": 20,
+        "network.bond.mode": "active-backup",
+    }
+    once = storage.normalize_answer(flat_copy)
+    assert once == {"network.source": "from-dhcp", "network.bond.mode": "active-backup"}
+    assert storage.normalize_answer(dict(once)) == once
