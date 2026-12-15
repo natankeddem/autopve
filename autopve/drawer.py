@@ -247,8 +247,9 @@ class Drawer(object):
                     all_playbooks = copy.copy(storage.playbooks())
 
                     def playbook_check(value: str) -> Optional[bool]:
+                        stripped = value.strip()
                         spaceless = value.replace(" ", "")
-                        if len(spaceless) == 0:
+                        if len(spaceless) == 0 or not storage.safe_name(stripped):
                             return False
                         for invalid_value in all_playbooks:
                             if invalid_value == spaceless:
@@ -262,7 +263,7 @@ class Drawer(object):
                             playbook_dialog.close()
 
                     playbook_input = el.VInput(
-                        label="playbook", value=" ", invalid_characters="""'`"$\\;&<>|(){}""", invalid_values=all_playbooks, check=playbook_check, max_length=20
+                        label="playbook", value=" ", invalid_characters="""'`"$/\\;&<>|(){}""", invalid_values=all_playbooks, check=playbook_check, max_length=20
                     )
                 save_ea = el.ErrorAggregator(playbook_input)
                 el.DButton("SAVE", on_click=lambda: playbook_dialog.submit("save")).bind_enabled_from(save_ea, "no_errors")
@@ -273,14 +274,17 @@ class Drawer(object):
         playbook = playbook_input.value.strip()
         if result == "save" and name != playbook:
             if name in storage.playbooks():
-                storage.cp_playbook(name, playbook)
+                if not storage.cp_playbook(name, playbook):
+                    el.Notification(f"Could not save playbook '{playbook}'!", type="negative", timeout=5)
+                    return
                 if cp is False:
                     storage.rm_playbook(name)
                     for row in self._playbooks_table.rows:
                         if name == row["name"]:
                             self._playbooks_table.remove_row(row)
-            else:
-                storage.mk_playbook(playbook)
+            elif not storage.mk_playbook(playbook):
+                el.Notification(f"Invalid playbook name '{playbook}'!", type="negative", timeout=5)
+                return
             self._add_playbook_to_table(playbook)
 
     def _modify_answer(self, mode):

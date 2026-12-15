@@ -244,20 +244,44 @@ def nested_answer(data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def playbooks():
-    return os.listdir("data/playbooks")
+    try:
+        names = os.listdir("data/playbooks")
+    except FileNotFoundError:
+        return []
+    return [name for name in names if os.path.isdir(os.path.join("data", "playbooks", name))]
+
+
+def safe_name(name: str) -> str:
+    """Return a safe single path component, or an empty string if unsafe."""
+    if not isinstance(name, str):
+        return ""
+    if name in ("", ".", "..") or "\x00" in name or "/" in name or "\\" in name:
+        return ""
+    return name
 
 
 def get_playbook(name: str, file: str):
+    name = safe_name(name)
+    file = safe_name(file)
+    if not name or not file:
+        return None
     path = f"data/playbooks/{name}/{file}"
-    if os.path.exists(path):
+    if os.path.isfile(path):
         with open(path, "r") as f:
             return f.read()
 
 
-def set_playbook(name: str, file: str, data: str):
+def set_playbook(name: str, file: str, data: str) -> bool:
+    name = safe_name(name)
+    file = safe_name(file)
+    if not name or not file:
+        return False
     path = f"data/playbooks/{name}/{file}"
+    if not os.path.isdir(f"data/playbooks/{name}"):
+        return False
     with open(path, "w") as f:
         f.write(data)
+    return True
 
 
 ansible_cfg_template = """[defaults]
@@ -317,28 +341,47 @@ command_timeout = 30
 """
 
 
-def mk_playbook(name: str):
-    path = f"data/playbooks/{name}"
-    if not os.path.exists(path):
-        os.makedirs(path)
-        open(f"{path}/playbook.yaml", "x").close()
-        open(f"{path}/inventory.yaml", "x").close()
-        open(f"{path}/requirements.yaml", "x").close()
-        with open(f"{path}/ansible.cfg", "w") as f:
-            f.write(ansible_cfg_template)
-
-
-def rm_playbook(name: str):
+def mk_playbook(name: str) -> bool:
+    name = safe_name(name)
+    if not name:
+        return False
     path = f"data/playbooks/{name}"
     if os.path.exists(path):
+        return os.path.isdir(path)
+    os.makedirs(path)
+    open(f"{path}/playbook.yaml", "x").close()
+    open(f"{path}/inventory.yaml", "x").close()
+    open(f"{path}/requirements.yaml", "x").close()
+    with open(f"{path}/ansible.cfg", "w") as f:
+        f.write(ansible_cfg_template)
+    return True
+
+
+def rm_playbook(name: str) -> bool:
+    name = safe_name(name)
+    if not name:
+        return False
+    path = f"data/playbooks/{name}"
+    if os.path.isdir(path):
         shutil.rmtree(path, ignore_errors=True)
+        return True
+    return False
 
 
-def cp_playbook(src_name: str, dest_name: str):
+def cp_playbook(src_name: str, dest_name: str) -> bool:
+    src_name = safe_name(src_name)
+    dest_name = safe_name(dest_name)
+    if not src_name or not dest_name or src_name == dest_name:
+        return False
     src_path = f"data/playbooks/{src_name}"
-    if os.path.exists(src_path):
+    dest_path = f"data/playbooks/{dest_name}"
+    if os.path.isdir(src_path):
+        if os.path.exists(dest_path) and not os.path.isdir(dest_path):
+            return False
         rm_playbook(dest_name)
-        shutil.copytree(src_path, f"data/playbooks/{dest_name}")
+        shutil.copytree(src_path, dest_path)
+        return True
+    return False
 
 
 def files():

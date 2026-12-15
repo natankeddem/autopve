@@ -50,6 +50,56 @@ async def test_post_playbook_returns_404_when_missing(isolated_env):
     assert "not found" in resp.body.decode().lower()
 
 
+async def test_playbook_path_traversal_and_directory_filtering(isolated_env):
+    main = isolated_env["main"]
+    storage = isolated_env["storage"]
+    tmp_path = isolated_env["tmp_path"]
+
+    # safe_name rejects traversal, separators, dots, NUL, and non-strings
+    for bad in ("", ".", "..", "../files", "a/b", "a\\b", "bad\x00name", None):
+        assert storage.safe_name(bad) == ""
+
+    # Stray regular file in data/playbooks is ignored by playbooks() and blocked by mk_playbook()
+    stray = tmp_path / "data" / "playbooks" / ".DS_Store"
+    stray.write_text("junk")
+    assert ".DS_Store" not in storage.playbooks()
+    assert storage.mk_playbook(".DS_Store") is False
+
+    # Create a valid playbook and verify operations work normally
+    assert storage.mk_playbook("demo") is True
+    assert storage.playbooks() == ["demo"]
+    assert storage.set_playbook("demo", "playbook.yaml", "---\n") is True
+    assert storage.get_playbook("demo", "playbook.yaml") == "---\n"
+
+    # Path traversal cannot create, read, write, copy, or delete outside data/playbooks
+    (tmp_path / "data" / "files" / "precious.txt").write_text("keep")
+    assert storage.mk_playbook("../escaped") is False
+    assert not (tmp_path / "data" / "escaped").exists()
+    assert storage.rm_playbook("../files") is False
+    assert (tmp_path / "data" / "files" / "precious.txt").exists()
+    assert storage.cp_playbook("demo", "../copied") is False
+    assert not (tmp_path / "data" / "copied").exists()
+    assert storage.get_playbook("demo", "../../files/precious.txt") is None
+    assert storage.set_playbook("demo", "../../files/precious.txt", "overwrite") is False
+    assert (tmp_path / "data" / "files" / "precious.txt").read_text() == "keep"
+
+    # Valid copy and remove succeed
+    assert storage.cp_playbook("demo", "demo2") is True
+    assert set(storage.playbooks()) == {"demo", "demo2"}
+    assert storage.rm_playbook("demo2") is True
+    assert storage.playbooks() == ["demo"]
+
+    # POST /playbook/.. and stray file both return 404
+    r_dotdot = await main.post_playbook(FakeRequest({}), "..")
+    assert r_dotdot.status_code == 404
+    r_stray = await main.post_playbook(FakeRequest({}), ".DS_Store")
+    assert r_stray.status_code == 404
+
+    # Missing data/playbooks directory returns empty list rather than crashing
+    shutil.rmtree(tmp_path / "data" / "playbooks")
+    assert storage.playbooks() == []
+
+
 async def test_post_playbook_full_proxmox_webhook_json_and_spaces(isolated_env, monkeypatch):
     ansible_bin = shutil.which("ansible-playbook") or str(os.path.join(os.path.dirname(sys.executable), "ansible-playbook"))
     if not os.path.exists(ansible_bin):
