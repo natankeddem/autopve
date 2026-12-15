@@ -5,6 +5,7 @@ logger = logging.getLogger(__name__)
 from typing import Any, Dict
 import json
 import os
+import shlex
 import tomlkit
 
 os.environ.setdefault("NICEGUI_STORAGE_PATH", "data")
@@ -72,7 +73,7 @@ async def post_answer(request: Request) -> PlainTextResponse:
     from autopve.tabs import history
 
     def response(answer: str, system_info: Dict[str, Any], data: Dict[str, Any]):
-        for section in ["global", "network", "first-boot", "network.interface-name-pinning.mapping", "post-installation-webhook", "disk-setup"]:
+        for section in ["global", "network", "first-boot", "network.interface-name-pinning", "network.interface-name-pinning.mapping", "post-installation-webhook", "disk-setup"]:
             if section in data and len(data[section]) == 0:
                 del data[section]
         tomls = tomlkit.dumps(data)
@@ -173,19 +174,22 @@ async def post_playbook(request: Request, name: str):
     system_info = await request.json()
     cli_instance = cli.Cli()
     playbook_request = history.PlaybookRequest(playbook=name, cli=cli_instance, system_info=system_info)
-    if name in storage.playbooks():
-        system_info = {"system_info": system_info}
-        system_info_str = json.dumps(system_info).replace("'", '"')
-        command = f"ansible-playbook data/playbooks/{name}/playbook.yaml -i data/playbooks/{name}/inventory.yaml --private-key data/id_rsa -e '{system_info_str}'"
-        await cli_instance.execute(command, wait=False, env={"ANSIBLE_CONFIG": f"data/playbooks/{name}/ansible.cfg"})
-        history.Playbook.add_history(playbook_request)
-        history.update_grids()
-        for client in Client.instances.values():
-            if not client.has_socket_connection:
-                continue
-            with client:
-                el.Notification(f"New playbook request '{name}' executed!", type="positive", timeout=15)
-        return PlainTextResponse("done")
+    if name not in storage.playbooks():
+        return PlainTextResponse(f"Playbook '{name}' not found", status_code=404)
+    system_info = {"system_info": system_info}
+    playbook_path = shlex.quote(f"data/playbooks/{name}/playbook.yaml")
+    inventory_path = shlex.quote(f"data/playbooks/{name}/inventory.yaml")
+    system_info_arg = shlex.quote(json.dumps(system_info))
+    command = f"ansible-playbook {playbook_path} -i {inventory_path} --private-key data/id_rsa -e {system_info_arg}"
+    await cli_instance.execute(command, wait=False, env={"ANSIBLE_CONFIG": f"data/playbooks/{name}/ansible.cfg"})
+    history.Playbook.add_history(playbook_request)
+    history.update_grids()
+    for client in Client.instances.values():
+        if not client.has_socket_connection:
+            continue
+        with client:
+            el.Notification(f"New playbook request '{name}' executed!", type="positive", timeout=15)
+    return PlainTextResponse("done")
 
 
 if __name__ in {"__main__", "__mp_main__"}:
